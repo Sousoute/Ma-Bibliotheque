@@ -5,7 +5,6 @@ use std::path::Path;
 
 use bibliotheque_3d::{
     decors::{Decor, Objet},
-    modele::Projet,
     stockage::Stockage,
 };
 
@@ -14,10 +13,7 @@ fn main() {
         .nth(1)
         .expect("usage : decor_d_essai <dossier>");
     let stockage = Stockage::ouvrir(Path::new(&dossier)).expect("ouverture");
-    let mut p = stockage
-        .charger()
-        .expect("lecture")
-        .unwrap_or_else(Projet::default);
+    let mut p = stockage.charger().expect("lecture").unwrap_or_default();
     if p.piece.largeur < 7.0 {
         p.redimensionner_piece(7.0, 6.0, 2.8).expect("dimensions");
     }
