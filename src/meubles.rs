@@ -248,6 +248,94 @@ fn vitrine(b: &Bibliotheque) -> Vec<Bloc> {
     blocs
 }
 
+/// L'espace où poser des livres sur une étagère, dans le repère du meuble.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Emplacement {
+    /// Dessus de la planche.
+    pub y: f32,
+    pub hauteur: f32,
+    /// Le dos des rayons, et la profondeur utile devant lui.
+    pub arriere: f32,
+    pub profondeur: f32,
+    /// Intervalles libres en x, entre les montants et les séparations.
+    pub segments: Vec<(f32, f32)>,
+}
+
+/// Les emplacements de chaque étagère, de bas en haut, déduits des blocs :
+/// ils restent donc justes si le dessin d'un meuble change.
+pub fn emplacements(b: &Bibliotheque) -> Vec<Emplacement> {
+    let blocs = construire(b);
+    let bornes = |x: &Bloc, i: usize| {
+        (
+            x.centre[i] - x.taille[i] / 2.0,
+            x.centre[i] + x.taille[i] / 2.0,
+        )
+    };
+    let mut etageres: Vec<&Bloc> = blocs
+        .iter()
+        .filter(|x| x.partie == Partie::Etagere)
+        .collect();
+    etageres.sort_by(|a, b| a.centre[1].total_cmp(&b.centre[1]));
+    let mut sortie = Vec::new();
+    for (i, planche) in etageres.iter().enumerate() {
+        let (gauche, droite) = bornes(planche, 0);
+        let (mut debut, mut fin) = (gauche, droite);
+        let y = bornes(planche, 1).1;
+        // Jusqu'à la planche suivante, ou au dessus du meuble s'il est fermé.
+        let plafond = match etageres.get(i + 1) {
+            Some(suivante) => bornes(suivante, 1).0,
+            None => blocs
+                .iter()
+                .filter(|x| x.taille[0] > b.largeur * 0.8 && x.taille[2] > b.profondeur * 0.5)
+                .map(|x| bornes(x, 1).0)
+                .filter(|bas| *bas > y + 0.05)
+                .fold(f32::MAX, f32::min)
+                // Meuble ouvert en haut : un livre peut dépasser un peu.
+                .min(b.hauteur + 0.1),
+        };
+        let (mut arriere, avant) = bornes(planche, 2);
+        let mut coupures = Vec::new();
+        for x in &blocs {
+            let ((g, d), (bas, haut)) = (bornes(x, 0), bornes(x, 1));
+            if haut <= y + 0.001 || bas >= plafond - 0.001 || x.partie == Partie::Etagere {
+                continue;
+            }
+            if x.taille[0] > (droite - gauche) * 0.8 {
+                // Butée ou rebord arrière : les livres se posent devant.
+                let (_, devant) = bornes(x, 2);
+                if devant < 0.0 && x.taille[2] < 0.05 {
+                    arriere = arriere.max(devant);
+                }
+            } else if g <= gauche + 0.001 {
+                // Un montant de façade cacherait les livres du bout.
+                debut = debut.max(d);
+            } else if d >= droite - 0.001 {
+                fin = fin.min(g);
+            } else if x.centre[2] > 0.0 || x.taille[2] > b.profondeur * 0.5 {
+                coupures.push((g, d));
+            }
+        }
+        coupures.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut segments = Vec::new();
+        debut += 0.002;
+        for (g, d) in coupures {
+            segments.push((debut, g - 0.001));
+            debut = d + 0.001;
+        }
+        segments.push((debut, fin - 0.002));
+        // Entre deux montants de porte accolés, il n'y a pas de place.
+        segments.retain(|(g, d)| d - g > 0.03);
+        sortie.push(Emplacement {
+            y,
+            hauteur: plafond - y,
+            arriere,
+            profondeur: avant - arriere,
+            segments,
+        });
+    }
+    sortie
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,6 +378,59 @@ mod tests {
                 assert!(x.abs() + tx <= b.largeur / 2.0 + e, "{b:?} {bloc:?}");
                 assert!(y - ry >= -e && y + ry <= b.hauteur + e, "{b:?} {bloc:?}");
                 assert!(z.abs() + rz <= b.profondeur / 2.0 + e, "{b:?} {bloc:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn les_emplacements_sont_vides_et_dans_le_meuble() {
+        for b in cas() {
+            let places = emplacements(&b);
+            assert_eq!(places.len(), b.etageres as usize);
+            for e in &places {
+                assert!(e.hauteur > 0.1 && e.profondeur > 0.08, "{b:?} {e:?}");
+                for (g, d) in &e.segments {
+                    assert!(d > g, "{b:?} {e:?}");
+                    // Vu de face, rien ne cache les livres, sauf une vitre ou
+                    // un rebord bas.
+                    for x in construire(&b).iter().filter(|x| x.partie != Partie::Verre) {
+                        let (bas, haut) = (
+                            x.centre[1] - x.taille[1] / 2.0,
+                            x.centre[1] + x.taille[1] / 2.0,
+                        );
+                        let cache = x.centre[2] > e.arriere
+                            && x.centre[0] + x.taille[0] / 2.0 > *g
+                            && x.centre[0] - x.taille[0] / 2.0 < *d
+                            && bas < e.y + 0.12
+                            && haut > e.y + 0.05;
+                        assert!(!cache, "{b:?} {e:?} {x:?}");
+                    }
+                    // Aucun bloc ne traverse le volume réservé aux livres.
+                    for x in construire(&b) {
+                        let (min, max) = (
+                            [*g, e.y + 0.001, e.arriere + 0.001],
+                            [
+                                *d,
+                                e.y + e.hauteur - 0.001,
+                                e.arriere + e.profondeur - 0.001,
+                            ],
+                        );
+                        let touche = (0..3).all(|i| {
+                            x.centre[i] + x.taille[i] / 2.0 > min[i] + 1e-4
+                                && x.centre[i] - x.taille[i] / 2.0 < max[i] - 1e-4
+                        });
+                        assert!(!touche || x.inclinaison != 0.0, "{b:?} {e:?} {x:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn les_styles_courants_acceptent_un_livre_de_poche() {
+        for style in Style::TOUS {
+            for e in emplacements(&Bibliotheque::new(style)) {
+                assert!(e.hauteur > 0.2, "{style:?} {e:?}");
             }
         }
     }

@@ -6,32 +6,22 @@ use bibliotheque_3d::modele::Bibliotheque;
 
 use super::{
     camera::{CameraPiece, Vue, rayon},
-    etat::{Etat, Glissement},
+    etat::{Destination, Etat, Glissement, Onglet},
+    livres::traverser,
 };
 
 /// Distance à laquelle un rayon touche un meuble.
-fn toucher(b: &Bibliotheque, r: &Ray3d) -> Option<f32> {
+pub fn toucher(b: &Bibliotheque, r: &Ray3d) -> Option<f32> {
     let bout = r.origin + *r.direction;
     let (ox, oz) = b.vers_local(r.origin.x, r.origin.z);
     let (bx, bz) = b.vers_local(bout.x, bout.z);
     let (l, p) = (b.largeur / 2.0, b.profondeur / 2.0);
-    let (mut entree, mut sortie) = (0.0_f32, f32::MAX);
-    for (o, d, min, max) in [
-        (ox, bx - ox, -l, l),
-        (r.origin.y, r.direction.y, 0.0, b.hauteur),
-        (oz, bz - oz, -p, p),
-    ] {
-        if d.abs() < 1e-6 {
-            if o < min || o > max {
-                return None;
-            }
-            continue;
-        }
-        let (a, c) = ((min - o) / d, (max - o) / d);
-        entree = entree.max(a.min(c));
-        sortie = sortie.min(a.max(c));
-    }
-    (entree <= sortie).then_some(entree)
+    traverser(
+        Vec3::new(ox, r.origin.y, oz),
+        Vec3::new(bx - ox, r.direction.y, bz - oz),
+        [-l, 0.0, -p],
+        [l, b.hauteur, p],
+    )
 }
 
 pub fn souris(
@@ -43,6 +33,9 @@ pub fn souris(
     egui: Res<EguiWantsInput>,
 ) {
     let etat = &mut *etat;
+    if etat.onglet == Onglet::Livres {
+        return;
+    }
     let visee = rayon(&fenetre, camera.0, camera.1);
 
     if boutons.just_pressed(MouseButton::Left)
@@ -127,8 +120,18 @@ pub fn raccourcis(
             etat.retablir();
         } else if lettre("z") {
             etat.annuler();
-        } else if lettre("d") {
+        } else if lettre("d") && etat.onglet != Onglet::Livres {
             etat.dupliquer_selection();
+        }
+    } else if etat.onglet == Onglet::Livres {
+        if touches.just_pressed(Key::Escape) {
+            if etat.en_main.take().is_none() {
+                etat.livre = None;
+            }
+        } else if touches.any_just_pressed([Key::Delete, Key::Backspace])
+            && let Some(id) = etat.livre
+        {
+            etat.projet.retirer(id);
         }
     } else if lettre("r") {
         etat.tourner_selection(if maj { -90.0 } else { 90.0 });
@@ -141,14 +144,35 @@ pub fn raccourcis(
 
 /// Une action est terminée quand la souris est relâchée : un glissement de
 /// curseur ne compte ainsi que pour une seule annulation.
-pub fn valider(mut etat: ResMut<Etat>, boutons: Res<ButtonInput<MouseButton>>) {
-    if !boutons.pressed(MouseButton::Left) {
-        etat.bypass_change_detection().valider();
+/// De même, la frappe d'un texte ne compte que pour une.
+pub fn valider(
+    mut etat: ResMut<Etat>,
+    boutons: Res<ButtonInput<MouseButton>>,
+    temps: Res<Time>,
+    mut depuis: Local<f32>,
+) {
+    let etat = etat.bypass_change_detection();
+    if etat.saisie {
+        *depuis += temps.delta_secs();
+        if *depuis > 2.0 {
+            *depuis = 0.0;
+            etat.enregistrer_brouillon();
+        }
+    } else if !boutons.pressed(MouseButton::Left) {
+        etat.valider();
+    }
+}
+
+/// Une frappe ou un geste en cours est enregistré avant la fermeture.
+pub fn avant_de_quitter(mut etat: ResMut<Etat>, mut fin: MessageReader<AppExit>) {
+    if fin.read().next().is_some() {
+        etat.valider();
+        etat.enregistrer_brouillon();
     }
 }
 
 pub fn images_choisies(mut etat: ResMut<Etat>) {
-    let Some((cible, resultat)) = etat
+    let Some((destination, resultat)) = etat
         .bypass_change_detection()
         .images
         .get_mut()
@@ -158,13 +182,26 @@ pub fn images_choisies(mut etat: ResMut<Etat>) {
         return;
     };
     match resultat {
-        Ok(nom) => cible.surface_mut(&mut etat.projet).image = Some(nom),
+        Ok((nom, couleur)) => match destination {
+            Destination::Surface(cible) => {
+                cible.surface_mut(&mut etat.projet).image = Some(nom);
+            }
+            Destination::Couverture(id) => {
+                if let Some(l) = etat.projet.livre_mut(id) {
+                    l.couverture = Some(nom);
+                    l.couleur = couleur.unwrap_or(l.couleur);
+                }
+            }
+        },
         Err(message) => etat.dire(message),
     }
 }
 
 /// Contour du meuble sélectionné, rouge s'il ne peut pas être posé ici.
 pub fn contours(etat: Res<Etat>, mut traits: Gizmos) {
+    if etat.onglet == Onglet::Livres {
+        return;
+    }
     let (b, valide) = match (&etat.glissement, etat.selection) {
         (Some(g), _) if g.commence => (&g.candidat, g.valide),
         (_, Some(id)) => match etat.projet.bibliotheque(id) {

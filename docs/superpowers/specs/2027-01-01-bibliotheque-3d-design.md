@@ -123,7 +123,7 @@ Chaque étape donne une AppImage utilisable.
 
 ## 11. Risques
 
-- **Bases de livres :** Open Library a répondu correctement à un essai (*L'Étranger*). La BnF a renvoyé « trop de requêtes » depuis l'environnement de développement : son usage reste à valider à l'étape 2. Des livres manqueront, d'où la saisie manuelle.
+- **Bases de livres :** à l'étape 2, la BnF a fourni de vraies notices, mais elle ne répond pas toujours depuis l'environnement de développement. Open Library prend alors le relais, avec des fiches moins complètes. Des livres manqueront, d'où la saisie manuelle.
 - **Code-barres à la webcam :** une webcam à mise au point fixe lit mal de près. La douchette est plus fiable pour de grandes quantités.
 - **Poste du collège :** il peut interdire les AppImage ou manquer de Vulkan. Le plus sûr est de projeter depuis votre propre ordinateur.
 

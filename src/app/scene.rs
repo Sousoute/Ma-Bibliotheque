@@ -45,17 +45,17 @@ pub struct Communs {
 }
 
 #[derive(Default)]
-struct Formes {
-    points: Vec<[f32; 3]>,
+pub struct Formes {
+    pub points: Vec<[f32; 3]>,
     normales: Vec<[f32; 3]>,
-    uv: Vec<[f32; 2]>,
+    pub uv: Vec<[f32; 2]>,
     indices: Vec<u32>,
 }
 
 impl Formes {
     /// Rectangle de coin `o` et de côtés `u` et `v`, visible du côté u × v.
     /// Les coordonnées de texture sont en mètres.
-    fn rectangle(&mut self, o: Vec3, u: Vec3, v: Vec3, tourne: bool, decalage: Vec2) {
+    pub fn rectangle(&mut self, o: Vec3, u: Vec3, v: Vec3, tourne: bool, decalage: Vec2) {
         let base = self.points.len() as u32;
         let n = u.cross(v).normalize_or_zero();
         let (lu, lv) = (u.length(), v.length());
@@ -95,7 +95,7 @@ impl Formes {
         }
     }
 
-    fn mesh(self) -> Mesh {
+    pub fn mesh(self) -> Mesh {
         Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
@@ -245,7 +245,7 @@ pub fn piece(
     }
 }
 
-fn place(b: &Bibliotheque) -> Transform {
+pub fn place(b: &Bibliotheque) -> Transform {
     Transform::from_xyz(b.x, 0.0, b.z).with_rotation(Quat::from_rotation_y(b.angle.to_radians()))
 }
 
@@ -264,7 +264,7 @@ fn finition(b: &Bibliotheque, refuse: bool) -> Habillage {
 }
 
 /// Les mêmes blocs, donc la même forme ?
-fn meme_forme(a: &Bibliotheque, b: &Bibliotheque) -> bool {
+pub fn meme_forme(a: &Bibliotheque, b: &Bibliotheque) -> bool {
     (a.style, a.largeur, a.hauteur, a.profondeur, a.etageres)
         == (b.style, b.largeur, b.hauteur, b.profondeur, b.etageres)
 }

@@ -44,6 +44,15 @@ impl Vue {
         }
     }
 
+    /// Se place face à un point, du côté donné par `lacet`.
+    pub fn regarder(&mut self, point: Vec3, lacet: f32) {
+        self.dessus = false;
+        self.cible = point;
+        self.lacet = lacet;
+        self.tangage = 0.08;
+        self.distance = 1.6;
+    }
+
     pub fn recadrer(&mut self, p: &Piece) {
         *self = Self {
             dessus: self.dessus,

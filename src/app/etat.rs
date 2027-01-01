@@ -1,13 +1,21 @@
 use std::{
-    sync::{Mutex, mpsc},
+    collections::HashMap,
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
 use bevy::prelude::*;
 use bibliotheque_3d::{
     historique::Historique,
-    modele::{Bibliotheque, Projet, Surface},
+    isbn,
+    livres::{Critere, Livre},
+    modele::{Bibliotheque, Couleur, Projet, Surface},
     stockage::Stockage,
+};
+
+use super::{
+    recherches::{Reception, Recherches},
+    webcam::Webcam,
 };
 
 #[derive(States, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -15,6 +23,14 @@ pub enum Mode {
     #[default]
     Construire,
     Visiter,
+}
+
+#[derive(Default, PartialEq, Clone, Copy)]
+pub enum Onglet {
+    #[default]
+    Piece,
+    Meubles,
+    Livres,
 }
 
 /// Une des six surfaces de la pièce.
@@ -64,20 +80,55 @@ pub struct Glissement {
     pub commence: bool,
 }
 
-pub type ImageChoisie = (Cible, Result<String, String>);
+/// Livre en cours de déplacement vers une étagère.
+pub struct EnMain {
+    pub id: u32,
+    pub curseur: Vec2,
+    pub commence: bool,
+    /// Posé au prochain clic, au lieu d'être tiré à la souris.
+    pub au_clic: bool,
+    /// Meuble, étagère et abscisse visés.
+    pub cible: Option<(u32, u32, f32)>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Destination {
+    Surface(Cible),
+    Couverture(u32),
+}
+
+/// Nom du fichier copié et couleur dominante.
+pub type ImageChoisie = (Destination, Result<(String, Option<Couleur>), String>);
+
+pub struct Message {
+    pub texte: String,
+    pub fin: Instant,
+    pub alerte: bool,
+}
 
 #[derive(Resource)]
 pub struct Etat {
     pub projet: Projet,
     /// Dernier état noté dans l'historique et enregistré.
     reference: Projet,
+    enregistre: Projet,
     historique: Historique<Projet>,
     pub stockage: Mutex<Stockage>,
     pub erreur_enregistrement: Option<String>,
     pub selection: Option<u32>,
     pub glissement: Option<Glissement>,
     pub aimant: bool,
-    pub message: Option<(String, Instant)>,
+    pub message: Option<Message>,
+    pub onglet: Onglet,
+    pub livre: Option<u32>,
+    pub en_main: Option<EnMain>,
+    pub critere: Critere,
+    /// Un texte de la fiche est en cours de frappe.
+    pub saisie: bool,
+    /// ISBN déjà présent, en attente d'une décision.
+    pub doublon: Option<String>,
+    pub recherches: Recherches,
+    pub webcam: Option<Webcam>,
     pub envoi_image: mpsc::Sender<ImageChoisie>,
     pub images: Mutex<mpsc::Receiver<ImageChoisie>>,
 }
@@ -86,7 +137,9 @@ impl Etat {
     pub fn new(stockage: Stockage, projet: Projet) -> Self {
         let (envoi_image, images) = mpsc::channel();
         Self {
+            recherches: Recherches::new(stockage.dossier_couvertures()),
             reference: projet.clone(),
+            enregistre: projet.clone(),
             projet,
             historique: default(),
             stockage: Mutex::new(stockage),
@@ -95,13 +148,36 @@ impl Etat {
             glissement: None,
             aimant: true,
             message: None,
+            onglet: default(),
+            livre: None,
+            en_main: None,
+            critere: default(),
+            saisie: false,
+            doublon: None,
+            webcam: None,
             envoi_image,
             images: Mutex::new(images),
         }
     }
 
     pub fn dire(&mut self, message: impl Into<String>) {
-        self.message = Some((message.into(), Instant::now() + Duration::from_secs(4)));
+        self.annoncer(message.into(), true);
+    }
+
+    pub fn informer(&mut self, message: impl Into<String>) {
+        self.annoncer(message.into(), false);
+    }
+
+    fn annoncer(&mut self, texte: String, alerte: bool) {
+        let fin = Instant::now() + Duration::from_secs(4);
+        self.message = Some(Message { texte, fin, alerte });
+    }
+
+    /// Enregistre sans créer d'étape à annuler, pendant une frappe.
+    pub fn enregistrer_brouillon(&mut self) {
+        if self.projet != self.enregistre {
+            self.enregistrer();
+        }
     }
 
     fn enregistrer(&mut self) {
@@ -110,10 +186,21 @@ impl Etat {
             Err(_) => Err("stockage indisponible".into()),
         };
         self.erreur_enregistrement = resultat.err();
+        self.enregistre = self.projet.clone();
     }
 
     /// Note l'action terminée dans l'historique, puis enregistre.
     pub fn valider(&mut self) {
+        if self.projet == self.reference {
+            return;
+        }
+        let exces = self.projet.renvoyer_les_exces();
+        if exces > 0 {
+            self.informer(match exces {
+                1 => "Un livre est revenu dans « À ranger ».".into(),
+                n => format!("{n} livres sont revenus dans « À ranger »."),
+            });
+        }
         if self.historique.noter(&self.reference, &self.projet) {
             self.reference = self.projet.clone();
             self.enregistrer();
@@ -127,6 +214,8 @@ impl Etat {
             self.selection = self
                 .selection
                 .filter(|id| self.projet.bibliotheque(*id).is_some());
+            self.livre = self.livre.filter(|id| self.projet.livre(*id).is_some());
+            self.en_main = None;
             self.enregistrer();
         }
     }
@@ -149,6 +238,74 @@ impl Etat {
 
     pub fn peut_retablir(&self) -> bool {
         self.historique.peut_retablir()
+    }
+
+    /// Ajoute un livre d'après son code. Un doublon attend une confirmation.
+    pub fn ajouter_isbn(&mut self, saisie: &str) {
+        let isbn = match isbn::normaliser(saisie) {
+            Ok(isbn) => isbn,
+            Err(e) => return self.dire(e.message()),
+        };
+        if self
+            .projet
+            .livres
+            .iter()
+            .any(|l| l.isbn.as_ref() == Some(&isbn))
+        {
+            self.doublon = Some(isbn);
+            return;
+        }
+        self.doublon = None;
+        self.recherches.demander(&isbn);
+        let id = self.projet.ajouter_livre(Livre::new(Some(isbn.clone())));
+        self.livre = Some(id);
+        self.informer(format!("Livre ajouté : {isbn}"));
+    }
+
+    pub fn ajouter_second_exemplaire(&mut self) {
+        let Some(isbn) = self.doublon.take() else {
+            return;
+        };
+        let modele = self
+            .projet
+            .livres
+            .iter()
+            .find(|l| l.isbn.as_ref() == Some(&isbn));
+        if let Some(copie) = modele.map(|l| (**l).clone()) {
+            self.livre = Some(self.projet.ajouter_livre(copie));
+        }
+    }
+
+    /// Intègre une fiche reçue, y compris dans les états annulables : annuler
+    /// une autre action ne doit pas la faire disparaître.
+    pub fn recevoir(&mut self, r: &Reception) {
+        // Les états partagent leurs fiches : on garde ce partage.
+        let mut faits: HashMap<*const Livre, (Arc<Livre>, Arc<Livre>)> = HashMap::new();
+        let mut appliquer = |p: &mut Projet| {
+            for l in &mut p.livres {
+                if l.isbn.as_ref() != Some(&r.isbn) {
+                    continue;
+                }
+                let (_, neuf) = faits.entry(Arc::as_ptr(l)).or_insert_with(|| {
+                    let mut n = (**l).clone();
+                    if let Some(notice) = &r.notice {
+                        notice.remplir(&mut n);
+                    }
+                    if let (None, Some((nom, couleur))) = (&n.couverture, &r.couverture) {
+                        n.couverture = Some(nom.clone());
+                        n.couleur = couleur.unwrap_or(n.couleur);
+                    }
+                    // L'original reste vivant : son adresse ne peut pas
+                    // être réutilisée pendant le parcours.
+                    (l.clone(), Arc::new(n))
+                });
+                *l = neuf.clone();
+            }
+        };
+        appliquer(&mut self.projet);
+        appliquer(&mut self.reference);
+        self.historique.partout(appliquer);
+        self.enregistrer();
     }
 
     pub fn tourner_selection(&mut self, degres: f32) {
@@ -177,5 +334,54 @@ impl Etat {
         if let Some(id) = self.selection.take() {
             self.projet.supprimer(id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bibliotheque_3d::notices::Notice;
+
+    #[test]
+    fn annuler_ne_perd_pas_une_fiche_recue_entre_temps() {
+        let d = tempfile::tempdir().unwrap();
+        let mut e = Etat::new(Stockage::ouvrir(d.path()).unwrap(), Projet::default());
+        // Ajoutés sans recherche, pour ne pas dépendre du réseau.
+        for isbn in ["9782070360024", "9782070612758"] {
+            e.projet.ajouter_livre(Livre::new(Some(isbn.into())));
+            e.valider();
+        }
+        e.recevoir(&Reception {
+            isbn: "9782070360024".into(),
+            notice: Some(Notice {
+                titre: "L'Étranger".into(),
+                ..Default::default()
+            }),
+            couverture: None,
+            incomplete: false,
+        });
+        e.annuler();
+        assert_eq!(e.projet.livres.len(), 1);
+        assert_eq!(e.projet.livres[0].titre, "L'Étranger");
+        e.retablir();
+        assert_eq!(e.projet.livres[0].titre, "L'Étranger");
+        let lu = e.stockage.get_mut().unwrap().charger().unwrap().unwrap();
+        assert_eq!(lu, e.projet);
+    }
+
+    #[test]
+    fn un_doublon_attend_une_confirmation() {
+        let d = tempfile::tempdir().unwrap();
+        let mut e = Etat::new(Stockage::ouvrir(d.path()).unwrap(), Projet::default());
+        e.projet.ajouter_livre(Livre {
+            titre: "L'Étranger".into(),
+            ..Livre::new(Some("9782070360024".into()))
+        });
+        e.ajouter_isbn("2-07-036002-4");
+        assert_eq!((e.projet.livres.len(), e.doublon.is_some()), (1, true));
+        e.ajouter_second_exemplaire();
+        assert_eq!(e.projet.livres.len(), 2);
+        assert_eq!(e.projet.livres[1].titre, "L'Étranger");
+        assert_ne!(e.projet.livres[0].id, e.projet.livres[1].id);
     }
 }
