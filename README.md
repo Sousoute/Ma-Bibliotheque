@@ -4,10 +4,12 @@ Construire sa bibliothèque en 3D, y ranger ses livres et la faire visiter. Appl
 
 ![Visite de la bibliothèque](docs/images/visite.jpg)
 
+![Les livres sur leur étagère](docs/images/livres.jpg)
+
 ## État
 
 - [x] **Étape 1 :** pièce, bibliothèques, agencement, visite
-- [ ] **Étape 2 :** livres, scan des codes-barres, rangement
+- [x] **Étape 2 :** livres, scan des codes-barres, rangement
 - [ ] **Étape 3 :** import PDF et EPUB, sauvegarde
 - [ ] **Étape 4 :** décorations, portes, fenêtres, éclairage
 
@@ -31,9 +33,11 @@ Il faut Ubuntu 22.04, Debian 12 ou plus récent, et une carte graphique compatib
 | R, Ctrl+D, Suppr | tourner de 90°, dupliquer, supprimer |
 | Ctrl+Z, Ctrl+Y | annuler, rétablir |
 
-En visite : ZQSD ou flèches pour marcher, souris pour regarder, Maj pour courir, Échap pour quitter.
+Dans l'onglet Livres : glisser un livre le change d'étagère, Suppr le renvoie dans « À ranger », Échap annule.
 
-Tout est enregistré automatiquement dans `~/.local/share/bibliotheque-3d/`.
+En visite : ZQSD ou flèches pour marcher, souris pour regarder, Maj pour courir, clic pour prendre un livre, Échap pour quitter.
+
+Tout est enregistré automatiquement dans `~/.local/share/bibliotheque-3d/`. Seul l'ISBN des livres ajoutés est envoyé, à la BnF et à Open Library, pour trouver leur fiche.
 
 ## Développer
 

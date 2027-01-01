@@ -12,39 +12,33 @@ use bibliotheque_3d::{
         Bibliotheque, COTE_MAX, COTE_MIN, Finition, HAUTEUR_MAX, HAUTEUR_MIN, Matiere, Mur, Style,
         Surface,
     },
-    stockage::importer_image,
+    stockage::{couleur_image, importer_image},
 };
 
 use super::{
     camera::Vue,
-    etat::{Cible, Etat, Mode},
+    etat::{Cible, Destination, Etat, Mode, Onglet},
+    panneau_livres::{self, PanneauLivres},
     visite::{RAYON, Visite},
 };
 
-const ACCENT: Color32 = Color32::from_rgb(214, 158, 66);
-const ALERTE: Color32 = Color32::from_rgb(235, 110, 90);
-
-#[derive(Default, PartialEq, Clone, Copy)]
-pub enum Onglet {
-    #[default]
-    Piece,
-    Meubles,
-}
+pub const ACCENT: Color32 = Color32::from_rgb(214, 158, 66);
+pub const ALERTE: Color32 = Color32::from_rgb(235, 110, 90);
 
 #[derive(Resource)]
 pub struct Interface {
-    onglet: Onglet,
     cible: Cible,
     vue_selection: Option<u32>,
     prete: bool,
+    livres: PanneauLivres,
 }
 
 pub fn installer(mut commandes: Commands) {
     commandes.insert_resource(Interface {
-        onglet: default(),
         cible: Cible::Sol,
         vue_selection: None,
         prete: false,
+        livres: default(),
     });
 }
 
@@ -72,7 +66,7 @@ fn style(ctx: &egui::Context) {
     });
 }
 
-fn titre(ui: &mut egui::Ui, texte: &str) {
+pub fn titre(ui: &mut egui::Ui, texte: &str) {
     ui.add_space(8.0);
     ui.label(RichText::new(texte).strong().color(ACCENT));
 }
@@ -115,11 +109,12 @@ pub fn afficher(
         interface.prete = true;
     }
     if *mode.get() == Mode::Visiter {
-        if visite.debut.elapsed() < Duration::from_secs(6) {
+        panneau_livres::en_visite(&ctx, &mut etat, &visite, &mut interface.livres);
+        if visite.ouvert.is_none() && visite.debut.elapsed() < Duration::from_secs(6) {
             bandeau(
                 &ctx,
                 ctx.viewport_rect(),
-                "Z Q S D ou flèches : marcher    Souris : regarder    Maj : courir    Échap : quitter",
+                "Z Q S D ou flèches : marcher    Souris : regarder    Clic : prendre un livre    Échap : quitter",
                 Color32::WHITE,
             );
         }
@@ -130,7 +125,7 @@ pub fn afficher(
     if etat.selection != interface.vue_selection {
         interface.vue_selection = etat.selection;
         if etat.selection.is_some() {
-            interface.onglet = Onglet::Meubles;
+            etat.onglet = Onglet::Meubles;
         }
     }
 
@@ -187,22 +182,49 @@ pub fn afficher(
         .show(&mut racine, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut interface.onglet, Onglet::Piece, "Pièce");
-                ui.selectable_value(&mut interface.onglet, Onglet::Meubles, "Bibliothèques");
+                ui.selectable_value(&mut etat.onglet, Onglet::Piece, "Pièce");
+                ui.selectable_value(&mut etat.onglet, Onglet::Meubles, "Bibliothèques");
+                ui.selectable_value(&mut etat.onglet, Onglet::Livres, "Livres");
             });
             ui.separator();
+            if etat.onglet == Onglet::Livres {
+                // La liste défile seule : l'ajout reste toujours visible.
+                panneau_livres::liste(ui, etat, &mut vue, &mut interface.livres);
+                return;
+            }
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
-                .show(ui, |ui| match interface.onglet {
+                .show(ui, |ui| match etat.onglet {
                     Onglet::Piece => piece(ui, etat, &mut interface.cible),
-                    Onglet::Meubles => meubles(ui, etat),
+                    _ => meubles(ui, etat),
                 });
         });
+    etat.saisie = false;
+    let mut droite = ctx.viewport_rect().right();
+    if etat.onglet == Onglet::Livres {
+        if let Some(id) = etat.livre {
+            let fiche = egui::Panel::right("fiche")
+                .resizable(false)
+                .exact_size(330.0)
+                .show(&mut racine, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(ui, |ui| {
+                            panneau_livres::fiche(ui, etat, id, &mut interface.livres)
+                        });
+                });
+            droite = fiche.response.rect.left();
+        }
+    } else {
+        // La webcam ne reste jamais allumée à l'insu de l'utilisateur.
+        etat.webcam = None;
+        etat.en_main = None;
+    }
 
     let ecran = ctx.viewport_rect();
     let libre = egui::Rect::from_min_max(
         egui::pos2(cote.response.rect.right(), barre.response.rect.bottom()),
-        ecran.max,
+        egui::pos2(droite, ecran.bottom()),
     );
     vue.zone = Rect::new(libre.min.x, libre.min.y, libre.max.x, libre.max.y);
 
@@ -213,9 +235,10 @@ pub fn afficher(
             &format!("Modifications non enregistrées. {erreur}"),
             ALERTE,
         );
-    } else if let Some((message, fin)) = &etat.message {
-        if Instant::now() < *fin {
-            bandeau(&ctx, libre, message, ALERTE);
+    } else if let Some(m) = &etat.message {
+        if Instant::now() < m.fin {
+            let couleur = if m.alerte { ALERTE } else { Color32::WHITE };
+            bandeau(&ctx, libre, &m.texte, couleur);
             ctx.request_repaint_after(Duration::from_millis(500));
         } else {
             etat.message = None;
@@ -294,7 +317,7 @@ fn piece(ui: &mut egui::Ui, etat: &mut Etat, cible: &mut Cible) {
     titre(ui, "Image personnelle");
     ui.horizontal(|ui| {
         if ui.button("Choisir une image…").clicked() {
-            choisir_image(etat, cible);
+            choisir_image(etat, Destination::Surface(cible));
         }
         if s.image.is_some() && ui.button("Retirer").clicked() {
             s.image = None;
@@ -310,7 +333,7 @@ fn piece(ui: &mut egui::Ui, etat: &mut Etat, cible: &mut Cible) {
     }
 }
 
-fn couleur(ui: &mut egui::Ui, c: &mut [u8; 3]) {
+pub fn couleur(ui: &mut egui::Ui, c: &mut [u8; 3]) {
     ui.horizontal(|ui| {
         ui.spacing_mut().interact_size = egui::vec2(60.0, 26.0);
         ui.color_edit_button_srgb(c);
@@ -319,8 +342,11 @@ fn couleur(ui: &mut egui::Ui, c: &mut [u8; 3]) {
 }
 
 /// La fenêtre de choix et la copie se font à part, sans figer l'application.
-fn choisir_image(etat: &mut Etat, cible: Cible) {
-    let Ok(dossier) = etat.stockage.get_mut().map(|s| s.dossier_images()) else {
+pub fn choisir_image(etat: &mut Etat, destination: Destination) {
+    let Ok(dossier) = etat.stockage.get_mut().map(|s| match destination {
+        Destination::Surface(_) => s.dossier_images(),
+        Destination::Couverture(_) => s.dossier_couvertures(),
+    }) else {
         return;
     };
     let envoi = etat.envoi_image.clone();
@@ -333,8 +359,13 @@ fn choisir_image(etat: &mut Etat, cible: Cible) {
             )
             .pick_file();
         if let Some(chemin) = choix {
-            let resultat = importer_image(&chemin, &dossier).map_err(|e| e.to_string());
-            let _ = envoi.send((cible, resultat));
+            let resultat = importer_image(&chemin, &dossier)
+                .map(|nom| {
+                    let couleur = couleur_image(&dossier.join(&nom));
+                    (nom, couleur)
+                })
+                .map_err(|e| e.to_string());
+            let _ = envoi.send((destination, resultat));
         }
     });
 }

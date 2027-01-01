@@ -8,9 +8,14 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::modele::Projet;
+use crate::{
+    modele::{Couleur, Projet},
+    tranches::dominante,
+};
 
-const VERSION: i64 = 1;
+/// 1 : pièce et meubles. 2 : livres ; les données de la version 1 se lisent
+/// telles quelles, mais l'application 0.1 perdrait les livres en les ouvrant.
+const VERSION: i64 = 2;
 const COTE_IMAGE_MAX: u32 = 2048;
 
 #[derive(Debug)]
@@ -89,7 +94,11 @@ impl Stockage {
                  PRAGMA user_version = {VERSION};
                  COMMIT;"
             ))?;
+        } else if version < VERSION {
+            base.pragma_update(None, "user_version", VERSION)?;
         }
+        fs::create_dir_all(dossier.join("couvertures"))
+            .map_err(|e| Erreur::Acces(e.to_string()))?;
         Ok(Self {
             base,
             dossier: dossier.to_owned(),
@@ -115,6 +124,10 @@ impl Stockage {
             [texte],
         )?;
         Ok(())
+    }
+
+    pub fn dossier_couvertures(&self) -> PathBuf {
+        self.dossier.join("couvertures")
     }
 
     pub fn dossier_images(&self) -> PathBuf {
@@ -149,6 +162,30 @@ pub fn importer_image(source: &Path, dossier_images: &Path) -> Result<String, Er
     Ok(nom)
 }
 
+/// Enregistre une couverture téléchargée ; renvoie son nom de fichier et sa
+/// couleur dominante.
+pub fn enregistrer_couverture(
+    octets: &[u8],
+    isbn: &str,
+    dossier: &Path,
+) -> Result<(String, Option<Couleur>), Erreur> {
+    let erreur = |e: &dyn fmt::Display| Erreur::Image(e.to_string());
+    let image = image::load_from_memory(octets).map_err(|e| erreur(&e))?;
+    if image.width() < 30 || image.height() < 30 {
+        return Err(Erreur::Image("image vide".into()));
+    }
+    let image = image.thumbnail(900, 900).to_rgb8();
+    let nom = format!("{isbn}.png");
+    image.save(dossier.join(&nom)).map_err(|e| erreur(&e))?;
+    Ok((nom, dominante(image.pixels().map(|p| p.0))))
+}
+
+/// Couleur dominante d'une image déjà importée.
+pub fn couleur_image(chemin: &Path) -> Option<Couleur> {
+    let image = image::open(chemin).ok()?.thumbnail(200, 200).to_rgb8();
+    dominante(image.pixels().map(|p| p.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +206,31 @@ mod tests {
             Stockage::ouvrir(d.path()).unwrap().charger().unwrap(),
             Some(p)
         );
+    }
+
+    #[test]
+    fn les_donnees_de_la_version_1_s_ouvrent_sans_perte() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Projet::default();
+        let mut ancien = serde_json::to_value(&p).unwrap();
+        ancien.as_object_mut().unwrap().remove("livres");
+        ancien.as_object_mut().unwrap().remove("rayons");
+        let base = Connection::open(d.path().join("bibliotheque.sqlite")).unwrap();
+        base.execute_batch(
+            "CREATE TABLE projet (id INTEGER PRIMARY KEY CHECK (id = 1), contenu TEXT NOT NULL);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+        base.execute("INSERT INTO projet VALUES (1, ?1)", [ancien.to_string()])
+            .unwrap();
+        drop(base);
+        let s = Stockage::ouvrir(d.path()).unwrap();
+        assert_eq!(s.charger().unwrap(), Some(p));
+        let v: i64 = s
+            .base
+            .pragma_query_value(None, "user_version", |l| l.get(0))
+            .unwrap();
+        assert_eq!(v, 2);
     }
 
     #[test]

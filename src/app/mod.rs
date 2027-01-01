@@ -3,9 +3,13 @@ mod camera;
 mod editeur;
 mod etat;
 mod habillage;
+mod livres;
+mod panneau_livres;
 mod panneaux;
+mod recherches;
 mod scene;
 mod visite;
+mod webcam;
 
 use std::time::Duration;
 
@@ -64,18 +68,32 @@ pub fn lancer(stockage: Stockage, projet: Projet) {
         .add_systems(
             Update,
             (
-                editeur::images_choisies,
-                (editeur::raccourcis, editeur::souris, camera::piloter)
+                (editeur::images_choisies, livres::recevoir).chain(),
+                (
+                    editeur::raccourcis,
+                    editeur::souris,
+                    livres::souris,
+                    camera::piloter,
+                )
                     .chain()
                     .run_if(in_state(Mode::Construire)),
-                visite::se_promener.run_if(in_state(Mode::Visiter)),
+                (visite::se_promener, visite::viser)
+                    .chain()
+                    .run_if(in_state(Mode::Visiter)),
                 editeur::valider,
                 camera::placer,
-                (scene::piece, scene::meubles, habillage::appliquer).chain(),
-                editeur::contours.run_if(in_state(Mode::Construire)),
+                (
+                    scene::piece,
+                    scene::meubles,
+                    livres::dessiner,
+                    habillage::appliquer,
+                )
+                    .chain(),
+                (editeur::contours, livres::contours).run_if(in_state(Mode::Construire)),
             )
                 .chain(),
         )
+        .add_systems(Last, editeur::avant_de_quitter)
         .add_systems(OnEnter(Mode::Visiter), visite::entrer)
         .add_systems(OnExit(Mode::Visiter), visite::sortir)
         .run();

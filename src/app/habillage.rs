@@ -38,10 +38,10 @@ pub struct Habillage {
     pub refuse: bool,
 }
 
-struct Pixels {
-    octets: Vec<u8>,
-    largeur: u32,
-    hauteur: u32,
+pub struct Pixels {
+    pub octets: Vec<u8>,
+    pub largeur: u32,
+    pub hauteur: u32,
 }
 
 enum Texture {
@@ -73,7 +73,7 @@ fn calculer(motif: &Motif, images: &Path) -> Option<Pixels> {
     })
 }
 
-fn en_image(p: Pixels) -> Image {
+pub fn en_image(p: Pixels) -> Image {
     let (octets, niveaux) =
         textures::avec_reductions(p.octets, p.largeur as usize, p.hauteur as usize);
     let mut image = Image::new_uninit(

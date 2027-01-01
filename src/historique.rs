@@ -42,6 +42,12 @@ impl<T: PartialEq + Clone> Historique<T> {
         Some(etat)
     }
 
+    /// Modifie aussi les états passés et futurs, pour ce qui ne doit pas être
+    /// annulé, comme une fiche reçue entre-temps.
+    pub fn partout(&mut self, f: impl FnMut(&mut T)) {
+        self.passe.iter_mut().chain(&mut self.futur).for_each(f);
+    }
+
     pub fn peut_annuler(&self) -> bool {
         !self.passe.is_empty()
     }

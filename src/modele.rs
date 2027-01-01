@@ -3,7 +3,11 @@
 //! Le sol est le plan (x, z), centré sur l'origine. Un meuble d'angle 0 est
 //! tourné vers +z ; son dos est donc du côté -z.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
+
+use crate::{livres::Livre, rangement::Rayon};
 
 pub const COTE_MIN: f32 = 2.0;
 pub const COTE_MAX: f32 = 20.0;
@@ -306,6 +310,10 @@ pub struct Projet {
     pub piece: Piece,
     pub bibliotheques: Vec<Bibliotheque>,
     prochain_id: u32,
+    #[serde(default)]
+    pub livres: Vec<Arc<Livre>>,
+    #[serde(default)]
+    pub rayons: Vec<Rayon>,
 }
 
 impl Default for Projet {
@@ -325,6 +333,8 @@ impl Default for Projet {
             },
             bibliotheques: Vec::new(),
             prochain_id: 1,
+            livres: Vec::new(),
+            rayons: Vec::new(),
         };
         projet.ajouter(Style::Classique);
         projet
