@@ -145,10 +145,16 @@ pub fn afficher(
     let barre = egui::Panel::top("barre").show(&mut racine, |ui| {
         ui.add_space(3.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(etat.peut_annuler(), egui::Button::new("Annuler")).clicked() {
+            if ui
+                .add_enabled(etat.peut_annuler(), egui::Button::new("Annuler"))
+                .clicked()
+            {
                 etat.annuler();
             }
-            if ui.add_enabled(etat.peut_retablir(), egui::Button::new("Rétablir")).clicked() {
+            if ui
+                .add_enabled(etat.peut_retablir(), egui::Button::new("Rétablir"))
+                .clicked()
+            {
                 etat.retablir();
             }
             ui.separator();
@@ -161,8 +167,9 @@ pub fn afficher(
             ui.checkbox(&mut etat.aimant, "Alignement")
                 .on_hover_text("Colle les meubles aux murs, à leurs voisins et à la grille");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let bouton = egui::Button::new(RichText::new("Visiter").strong().color(Color32::BLACK))
-                    .fill(ACCENT);
+                let bouton =
+                    egui::Button::new(RichText::new("Visiter").strong().color(Color32::BLACK))
+                        .fill(ACCENT);
                 if ui.add(bouton).clicked() {
                     if etat.projet.depart_visite(RAYON).is_some() {
                         mode_suivant.set(Mode::Visiter);
@@ -200,7 +207,12 @@ pub fn afficher(
     vue.zone = Rect::new(libre.min.x, libre.min.y, libre.max.x, libre.max.y);
 
     if let Some(erreur) = &etat.erreur_enregistrement {
-        bandeau(&ctx, libre, &format!("Modifications non enregistrées. {erreur}"), ALERTE);
+        bandeau(
+            &ctx,
+            libre,
+            &format!("Modifications non enregistrées. {erreur}"),
+            ALERTE,
+        );
     } else if let Some((message, fin)) = &etat.message {
         if Instant::now() < *fin {
             bandeau(&ctx, libre, message, ALERTE);
@@ -259,7 +271,10 @@ fn piece(ui: &mut egui::Ui, etat: &mut Etat, cible: &mut Cible) {
         for (i, m) in Matiere::TOUTES.into_iter().enumerate() {
             let choisie = s.image.is_none() && s.matiere == m;
             if ui.selectable_label(choisie, m.nom()).clicked() && !choisie {
-                s = Surface { echelle: s.echelle, ..Surface::new(m) };
+                s = Surface {
+                    echelle: s.echelle,
+                    ..Surface::new(m)
+                };
             }
             if i % 3 == 2 {
                 ui.end_row();
@@ -267,7 +282,14 @@ fn piece(ui: &mut egui::Ui, etat: &mut Etat, cible: &mut Cible) {
         }
     });
     ui.add_enabled_ui(s.image.is_none(), |ui| couleur(ui, &mut s.couleur));
-    reglage(ui, "Taille du motif", &mut s.echelle, (0.25, 4.0), 0.05, " ×");
+    reglage(
+        ui,
+        "Taille du motif",
+        &mut s.echelle,
+        (0.25, 4.0),
+        0.05,
+        " ×",
+    );
 
     titre(ui, "Image personnelle");
     ui.horizontal(|ui| {
@@ -305,7 +327,10 @@ fn choisir_image(etat: &mut Etat, cible: Cible) {
     std::thread::spawn(move || {
         let choix = rfd::FileDialog::new()
             .set_title("Choisir une image")
-            .add_filter("Images", &["png", "jpg", "jpeg", "webp", "PNG", "JPG", "JPEG", "WEBP"])
+            .add_filter(
+                "Images",
+                &["png", "jpg", "jpeg", "webp", "PNG", "JPG", "JPEG", "WEBP"],
+            )
             .pick_file();
         if let Some(chemin) = choix {
             let resultat = importer_image(&chemin, &dossier).map_err(|e| e.to_string());
@@ -331,7 +356,9 @@ fn meubles(ui: &mut egui::Ui, etat: &mut Etat) {
 
     let Some(b) = etat.selection.and_then(|id| etat.projet.bibliotheque(id)) else {
         ui.add_space(8.0);
-        ui.label("Cliquez sur une bibliothèque pour la régler, ou faites-la glisser pour la déplacer.");
+        ui.label(
+            "Cliquez sur une bibliothèque pour la régler, ou faites-la glisser pour la déplacer.",
+        );
         ui.add_space(8.0);
         ui.weak("Clic droit : tourner autour de la pièce\nClic molette : décaler la vue\nMolette : zoomer");
         return;
@@ -345,10 +372,31 @@ fn meubles(ui: &mut egui::Ui, etat: &mut Etat) {
         }
     });
     titre(ui, "Mesures");
-    reglage(ui, "Largeur", &mut n.largeur, Bibliotheque::LARGEUR, 0.05, " m");
+    reglage(
+        ui,
+        "Largeur",
+        &mut n.largeur,
+        Bibliotheque::LARGEUR,
+        0.05,
+        " m",
+    );
     let plafond = Bibliotheque::HAUTEUR.1.min(etat.projet.piece.hauteur);
-    reglage(ui, "Hauteur", &mut n.hauteur, (Bibliotheque::HAUTEUR.0, plafond), 0.05, " m");
-    reglage(ui, "Profondeur", &mut n.profondeur, Bibliotheque::PROFONDEUR, 0.01, " m");
+    reglage(
+        ui,
+        "Hauteur",
+        &mut n.hauteur,
+        (Bibliotheque::HAUTEUR.0, plafond),
+        0.05,
+        " m",
+    );
+    reglage(
+        ui,
+        "Profondeur",
+        &mut n.profondeur,
+        Bibliotheque::PROFONDEUR,
+        0.01,
+        " m",
+    );
     let max = n.etageres_max();
     ui.add(egui::Slider::new(&mut n.etageres, 1..=max).text("Étagères"));
     reglage(ui, "Angle", &mut n.angle, (0.0, 345.0), 15.0, "°");

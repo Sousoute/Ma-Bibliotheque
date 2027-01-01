@@ -10,12 +10,26 @@ fn alerte(message: &str) {
     eprintln!("{message}");
     let titre = "Ma Bibliothèque";
     let essais: [(&str, Vec<&str>); 3] = [
-        ("zenity", vec!["--error", "--no-markup", "--title", titre, "--text", message]),
+        (
+            "zenity",
+            vec![
+                "--error",
+                "--no-markup",
+                "--title",
+                titre,
+                "--text",
+                message,
+            ],
+        ),
         ("kdialog", vec!["--title", titre, "--error", message]),
         ("xmessage", vec!["-center", message]),
     ];
     for (programme, arguments) in essais {
-        if Command::new(programme).args(arguments).status().is_ok_and(|s| s.success()) {
+        if Command::new(programme)
+            .args(arguments)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
             return;
         }
     }

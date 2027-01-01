@@ -66,7 +66,11 @@ fn calculer(motif: &Motif, images: &Path) -> Option<Pixels> {
             (image.into_raw(), l, h)
         }
     };
-    Some(Pixels { octets, largeur, hauteur })
+    Some(Pixels {
+        octets,
+        largeur,
+        hauteur,
+    })
 }
 
 fn en_image(p: Pixels) -> Image {
@@ -166,7 +170,10 @@ pub fn appliquer(
     }
 
     if textures.pretes.len() > CACHE_MAX {
-        let utiles: Vec<_> = objets.iter().filter_map(|(h, ..)| h.motif.clone()).collect();
+        let utiles: Vec<_> = objets
+            .iter()
+            .filter_map(|(h, ..)| h.motif.clone())
+            .collect();
         textures.pretes.retain(|motif, _| utiles.contains(motif));
     }
 }

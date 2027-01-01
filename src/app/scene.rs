@@ -67,7 +67,11 @@ impl Formes {
         ] {
             self.points.push(p.into());
             self.normales.push(n.into());
-            let t = if tourne { Vec2::new(b, a) } else { Vec2::new(a, b) };
+            let t = if tourne {
+                Vec2::new(b, a)
+            } else {
+                Vec2::new(a, b)
+            };
             self.uv.push((t + decalage).into());
         }
         self.indices
@@ -92,11 +96,14 @@ impl Formes {
     }
 
     fn mesh(self) -> Mesh {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.points)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normales)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
-            .with_inserted_indices(Indices::U32(self.indices))
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.points)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normales)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
+        .with_inserted_indices(Indices::U32(self.indices))
     }
 }
 
@@ -154,7 +161,10 @@ fn panneau(p: &Piece, cible: Cible) -> Mesh {
 fn habiller(s: &Surface) -> Habillage {
     let (motif, taille) = match &s.image {
         Some(nom) => (Motif::Image(nom.clone()), 2.0),
-        None => (Motif::Surface(s.matiere, s.couleur), taille_reelle(s.matiere)),
+        None => (
+            Motif::Surface(s.matiere, s.couleur),
+            taille_reelle(s.matiere),
+        ),
     };
     Habillage {
         motif: Some(motif),
@@ -210,24 +220,33 @@ pub fn piece(
             Lampe,
             PointLight {
                 color: Color::srgb(1.0, 0.9, 0.76),
-                intensity: 40_000.0 + 7_000.0 * surface,
+                intensity: 60_000.0 + 11_000.0 * surface,
                 range: 25.0,
                 radius: 0.09,
                 shadow_maps_enabled: i < 2,
                 ..default()
             },
-            Transform::from_xyz(x * p.largeur, p.hauteur - 0.25, z * p.profondeur),
-            Mesh3d(communs.globe.clone()),
-            MeshMaterial3d(communs.ampoule.clone()),
-            NotShadowCaster,
-            NotShadowReceiver,
+            // Plus bas sous un haut plafond, sans gêner sous un plafond bas.
+            Transform::from_xyz(
+                x * p.largeur,
+                p.hauteur - if p.hauteur > 2.5 { 0.45 } else { 0.25 },
+                z * p.profondeur,
+            ),
+            Visibility::default(),
+            // Le globe est un objet à part : sur le même objet, la lumière
+            // s'éteindrait dès que le globe sort du champ de vision.
+            children![(
+                Mesh3d(communs.globe.clone()),
+                MeshMaterial3d(communs.ampoule.clone()),
+                NotShadowCaster,
+                NotShadowReceiver,
+            )],
         ));
     }
 }
 
 fn place(b: &Bibliotheque) -> Transform {
-    Transform::from_xyz(b.x, 0.0, b.z)
-        .with_rotation(Quat::from_rotation_y(b.angle.to_radians()))
+    Transform::from_xyz(b.x, 0.0, b.z).with_rotation(Quat::from_rotation_y(b.angle.to_radians()))
 }
 
 fn finition(b: &Bibliotheque, refuse: bool) -> Habillage {
@@ -300,7 +319,10 @@ pub fn meubles(
         }
         commandes
             .spawn((
-                Meuble { vu: b.clone(), refuse },
+                Meuble {
+                    vu: b.clone(),
+                    refuse,
+                },
                 place(b),
                 Visibility::default(),
             ))

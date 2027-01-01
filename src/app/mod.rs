@@ -9,7 +9,11 @@ mod visite;
 
 use std::time::Duration;
 
-use bevy::{prelude::*, window::WindowResolution, winit::{UpdateMode, WinitSettings}};
+use bevy::{
+    prelude::*,
+    window::WindowResolution,
+    winit::{UpdateMode, WinitSettings},
+};
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass};
 use bibliotheque_3d::{modele::Projet, stockage::Stockage};
 
@@ -43,7 +47,7 @@ pub fn lancer(stockage: Stockage, projet: Projet) {
         .insert_resource(ClearColor(Color::srgb(0.13, 0.14, 0.16)))
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(1.0, 0.96, 0.9),
-            brightness: 260.0,
+            brightness: 420.0,
             ..default()
         })
         .insert_resource(rythme_editeur())
@@ -52,7 +56,10 @@ pub fn lancer(stockage: Stockage, projet: Projet) {
         .init_resource::<habillage::Textures>()
         .init_resource::<visite::Visite>()
         .init_state::<Mode>()
-        .add_systems(Startup, (camera::installer, scene::installer, panneaux::installer))
+        .add_systems(
+            Startup,
+            (camera::installer, scene::installer, panneaux::installer),
+        )
         .add_systems(EguiPrimaryContextPass, panneaux::afficher)
         .add_systems(
             Update,

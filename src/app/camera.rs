@@ -1,10 +1,8 @@
 use bevy::{
-    camera::{
-        CameraOutputMode, ClearColorConfig, ScalingMode, Viewport, visibility::RenderLayers,
-    },
+    camera::{CameraOutputMode, ClearColorConfig, ScalingMode, Viewport, visibility::RenderLayers},
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
-    render::render_resource::BlendState,
+    render::{render_resource::BlendState, view::DebandDither},
     window::PrimaryWindow,
 };
 use bevy_egui::{PrimaryEguiContext, input::EguiWantsInput};
@@ -47,12 +45,21 @@ impl Vue {
     }
 
     pub fn recadrer(&mut self, p: &Piece) {
-        *self = Self { dessus: self.dessus, zone: self.zone, ..Self::cadrer(p) };
+        *self = Self {
+            dessus: self.dessus,
+            zone: self.zone,
+            ..Self::cadrer(p)
+        };
     }
 }
 
 pub fn installer(mut commandes: Commands) {
-    commandes.spawn((CameraPiece, Camera3d::default(), Msaa::Sample4));
+    commandes.spawn((
+        CameraPiece,
+        Camera3d::default(),
+        Msaa::Sample4,
+        DebandDither::Enabled,
+    ));
     commandes.spawn((
         PrimaryEguiContext,
         Camera2d,
@@ -70,14 +77,10 @@ pub fn installer(mut commandes: Commands) {
 }
 
 /// Rayon partant de l'œil et passant sous la souris, si elle est sur la pièce.
-pub fn rayon(
-    fenetre: &Window,
-    camera: &Camera,
-    place: &GlobalTransform,
-    vue: &Vue,
-) -> Option<(Vec2, Ray3d)> {
+pub fn rayon(fenetre: &Window, camera: &Camera, place: &GlobalTransform) -> Option<(Vec2, Ray3d)> {
     let curseur = fenetre.cursor_position()?;
-    let rayon = camera.viewport_to_world(place, curseur - vue.zone.min).ok()?;
+    // Bevy tient déjà compte de la zone de dessin : ne pas la retrancher ici.
+    let rayon = camera.viewport_to_world(place, curseur).ok()?;
     Some((curseur, rayon))
 }
 
@@ -119,7 +122,9 @@ pub fn piloter(
         }
         let p = &etat.projet.piece;
         let limite = Vec3::new(p.largeur, p.hauteur, p.profondeur);
-        vue.cible = vue.cible.clamp(Vec3::new(-limite.x, 0.0, -limite.z), limite);
+        vue.cible = vue
+            .cible
+            .clamp(Vec3::new(-limite.x, 0.0, -limite.z), limite);
     }
     if dedans && molette.delta.y != 0.0 {
         let crans = match molette.unit {
@@ -156,7 +161,9 @@ pub fn placer(
 
     *projection = if !visiter && vue.dessus {
         Projection::Orthographic(OrthographicProjection {
-            scaling_mode: ScalingMode::FixedVertical { viewport_height: vue.etendue },
+            scaling_mode: ScalingMode::FixedVertical {
+                viewport_height: vue.etendue,
+            },
             ..OrthographicProjection::default_3d()
         })
     } else {

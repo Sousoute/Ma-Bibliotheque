@@ -113,7 +113,11 @@ pub fn generer(matiere: Matiere, c: Couleur) -> Vec<u8> {
             let d = 0.5 - bord(x).max(bord(y));
             let k = 0.94 + 0.08 * hasard(x as i32, y as i32, 3);
             let marbre = 0.9 + 0.16 * nuage(u, v, (6, 6), 5, 11);
-            melange([120.0, 116.0, 110.0], nuance(c, k * marbre), hors_joint(d, 0.008, 0.012))
+            melange(
+                [120.0, 116.0, 110.0],
+                nuance(c, k * marbre),
+                hors_joint(d, 0.008, 0.012),
+            )
         }),
         Matiere::Pierre => remplir(|u, v| {
             let y = v * 6.0;
@@ -131,18 +135,24 @@ pub fn generer(matiere: Matiere, c: Couleur) -> Vec<u8> {
             let d = (dx * 2.0).min(fy.min(1.0 - fy)) + 0.05 * (nuage(u, v, (24, 24), 3, 23) - 0.5);
             let k = 0.78 + 0.24 * hasard(x as i32 * 2 + cote, rang, 24);
             let grain = 0.78 + 0.42 * nuage(u, v, (16, 16), 5, 25);
-            melange(nuance(c, 0.5), nuance(c, k * grain), hors_joint(d, 0.03, 0.06))
+            melange(
+                nuance(c, 0.5),
+                nuance(c, k * grain),
+                hors_joint(d, 0.03, 0.06),
+            )
         }),
         Matiere::Moquette => remplir(|u, v| {
             let boucles = nuage(u, v, (128, 128), 2, 31);
             nuance(c, 0.72 + 0.4 * boucles + 0.12 * nuage(u, v, (5, 5), 3, 32))
         }),
-        Matiere::Peinture => {
-            remplir(|u, v| nuance(c, 0.975 + 0.05 * nuage(u, v, (40, 40), 3, 41)))
-        }
+        Matiere::Peinture => remplir(|u, v| nuance(c, 0.975 + 0.05 * nuage(u, v, (40, 40), 3, 41))),
         Matiere::PapierPeint => remplir(|u, v| {
             // Semis de fleurs en quinconce sur un fond rayé ton sur ton.
-            let raies = if (u * 16.0) as i32 % 2 == 0 { 1.0 } else { 0.94 };
+            let raies = if (u * 16.0) as i32 % 2 == 0 {
+                1.0
+            } else {
+                0.94
+            };
             let (x, y) = (u * 4.0, v * 4.0);
             let fleur = |cx: f32, cy: f32| {
                 let (dx, dy) = (
@@ -204,7 +214,11 @@ fn lames(u: f32, v: f32, c: Couleur, rangs: i32, par_rang: f32, joint: f32) -> T
     let k = 0.84 + 0.26 * hasard(lame, rang, 2);
     // Chaque lame a son propre veinage.
     let bois = veines(u, v, 100 + (rang * 7 + lame) as u32 * 10);
-    melange(nuance(c, 0.42), nuance(c, k * bois), hors_joint(d, joint * 0.4, joint))
+    melange(
+        nuance(c, 0.42),
+        nuance(c, k * bois),
+        hors_joint(d, joint * 0.4, joint),
+    )
 }
 
 /// Texture RVBA du bois des meubles, fil allongé selon u.

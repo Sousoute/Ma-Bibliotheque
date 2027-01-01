@@ -1,10 +1,6 @@
 //! Souris et clavier dans la pièce en construction.
 
-use bevy::{
-    input::keyboard::Key,
-    prelude::*,
-    window::PrimaryWindow,
-};
+use bevy::{input::keyboard::Key, prelude::*, window::PrimaryWindow};
 use bevy_egui::input::EguiWantsInput;
 use bibliotheque_3d::modele::Bibliotheque;
 
@@ -47,7 +43,7 @@ pub fn souris(
     egui: Res<EguiWantsInput>,
 ) {
     let etat = &mut *etat;
-    let visee = rayon(&fenetre, camera.0, camera.1, &vue);
+    let visee = rayon(&fenetre, camera.0, camera.1);
 
     if boutons.just_pressed(MouseButton::Left)
         && let Some((curseur, r)) = visee
@@ -75,7 +71,9 @@ pub fn souris(
         });
     }
 
-    let Some(g) = &mut etat.glissement else { return };
+    let Some(g) = &mut etat.glissement else {
+        return;
+    };
     if boutons.pressed(MouseButton::Left) {
         let Some((curseur, r)) = visee else { return };
         g.commence |= curseur.distance(g.curseur) > 4.0;
@@ -120,8 +118,10 @@ pub fn raccourcis(
             .get_just_pressed()
             .any(|t| matches!(t, Key::Character(c) if c.to_lowercase() == l))
     };
-    let ctrl = physiques.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
-    let maj = physiques.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    // « Enfoncée ou à l'instant » : un raccourci bref peut tenir en une image.
+    let tenue = |t: [KeyCode; 2]| physiques.any_pressed(t) || physiques.any_just_pressed(t);
+    let ctrl = tenue([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let maj = tenue([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     if ctrl {
         if lettre("y") || (maj && lettre("z")) {
             etat.retablir();
@@ -193,11 +193,18 @@ mod tests {
 
     #[test]
     fn le_rayon_touche_le_meuble_tourne() {
-        let b = Bibliotheque { x: 1.0, angle: 90.0, ..Bibliotheque::new(Style::Classique) };
+        let b = Bibliotheque {
+            x: 1.0,
+            angle: 90.0,
+            ..Bibliotheque::new(Style::Classique)
+        };
         let r = |x, z| Ray3d::new(Vec3::new(x, 1.0, z), Dir3::NEG_Z);
         // Tourné à 90°, le meuble s'étend de 1,2 m en z et de 0,35 m en x.
         assert!((toucher(&b, &r(1.0, 5.0)).unwrap() - 4.4).abs() < 1e-4);
         assert!(toucher(&b, &r(1.5, 5.0)).is_none());
-        assert!(toucher(&b, &r(1.0, -5.0)).is_none(), "le meuble est derrière");
+        assert!(
+            toucher(&b, &r(1.0, -5.0)).is_none(),
+            "le meuble est derrière"
+        );
     }
 }

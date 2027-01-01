@@ -240,12 +240,8 @@ impl Bibliotheque {
     pub fn coins(&self) -> [(f32, f32); 4] {
         let [d, a] = self.axes();
         let (l, p) = (self.largeur / 2.0, self.profondeur / 2.0);
-        [(-l, -p), (l, -p), (l, p), (-l, p)].map(|(u, v)| {
-            (
-                self.x + d.0 * u + a.0 * v,
-                self.z + d.1 * u + a.1 * v,
-            )
-        })
+        [(-l, -p), (l, -p), (l, p), (-l, p)]
+            .map(|(u, v)| (self.x + d.0 * u + a.0 * v, self.z + d.1 * u + a.1 * v))
     }
 
     /// Coordonnées d'un point du sol dans le repère du meuble.
@@ -259,10 +255,7 @@ impl Bibliotheque {
     fn demi_emprise(&self) -> (f32, f32) {
         let [d, a] = self.axes();
         let (l, p) = (self.largeur / 2.0, self.profondeur / 2.0);
-        (
-            d.0.abs() * l + a.0.abs() * p,
-            d.1.abs() * l + a.1.abs() * p,
-        )
+        (d.0.abs() * l + a.0.abs() * p, d.1.abs() * l + a.1.abs() * p)
     }
 
     fn chevauche(&self, autre: &Self) -> bool {
@@ -283,7 +276,10 @@ impl Bibliotheque {
     /// Distance (signée) entre un point du sol et le meuble.
     pub fn distance(&self, x: f32, z: f32) -> f32 {
         let (u, v) = self.vers_local(x, z);
-        let (du, dv) = (u.abs() - self.largeur / 2.0, v.abs() - self.profondeur / 2.0);
+        let (du, dv) = (
+            u.abs() - self.largeur / 2.0,
+            v.abs() - self.profondeur / 2.0,
+        );
         du.max(0.0).hypot(dv.max(0.0)) + du.max(dv).min(0.0)
     }
 }
@@ -565,7 +561,7 @@ impl Projet {
             && self.bibliotheques.iter().all(|b| b.distance(x, z) >= rayon)
     }
 
-    /// Point libre le plus proche du centre, pour commencer la visite.
+    /// Point libre d'où commencer la visite : côté entrée, face au fond.
     pub fn depart_visite(&self, rayon: f32) -> Option<(f32, f32)> {
         let pas = 0.1;
         let (nx, nz) = (
@@ -575,7 +571,10 @@ impl Projet {
         (-nx..=nx)
             .flat_map(|i| (-nz..=nz).map(move |j| (i as f32 * pas, j as f32 * pas)))
             .filter(|&(x, z)| self.libre(x, z, rayon))
-            .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)))
+            .min_by(|a, b| {
+                let ecart = |p: &(f32, f32)| p.0.hypot(p.1 - self.piece.profondeur * 0.3);
+                ecart(a).total_cmp(&ecart(b))
+            })
     }
 
     /// Avance d'un pas de visite, en glissant le long des obstacles.
@@ -627,11 +626,21 @@ mod tests {
         let id = poser(&mut p, 0.0, 0.0, 0.0);
         let b = p.bibliotheque(id).unwrap().clone();
         assert_eq!(p.placement_valide(&b), Ok(()));
-        let dehors = Bibliotheque { x: 2.0, ..b.clone() };
+        let dehors = Bibliotheque {
+            x: 2.0,
+            ..b.clone()
+        };
         assert_eq!(p.placement_valide(&dehors), Err(Refus::HorsPiece));
-        let haut = Bibliotheque { hauteur: 2.8, ..b.clone() };
+        let haut = Bibliotheque {
+            hauteur: 2.8,
+            ..b.clone()
+        };
         assert_eq!(p.placement_valide(&haut), Err(Refus::TropHaut));
-        let dessus = Bibliotheque { id: 99, x: 0.5, ..b };
+        let dessus = Bibliotheque {
+            id: 99,
+            x: 0.5,
+            ..b
+        };
         assert_eq!(p.placement_valide(&dessus), Err(Refus::Chevauchement));
     }
 
@@ -640,7 +649,11 @@ mod tests {
         let mut p = vide();
         let id = poser(&mut p, 0.0, 0.0, 0.0);
         // À 0,6 m devant : libre de face, mais pas une fois tourné à 90°.
-        let mut b = Bibliotheque { id: 99, z: 0.6, ..p.bibliotheque(id).unwrap().clone() };
+        let mut b = Bibliotheque {
+            id: 99,
+            z: 0.6,
+            ..p.bibliotheque(id).unwrap().clone()
+        };
         assert!(p.placement_valide(&b).is_ok());
         b.angle = 90.0;
         assert_eq!(p.placement_valide(&b), Err(Refus::Chevauchement));
@@ -666,8 +679,15 @@ mod tests {
             let [_, a] = c.axes();
             assert!((a.0 - avant.0).abs() < 1e-5 && (a.1 - avant.1).abs() < 1e-5);
             // Le dos touche le mur.
-            let (bx, bz) = (c.x - a.0 * c.profondeur / 2.0, c.z - a.1 * c.profondeur / 2.0);
-            let mur = if avant.0 == 0.0 { 2.0 - bz.abs() } else { 2.5 - bx.abs() };
+            let (bx, bz) = (
+                c.x - a.0 * c.profondeur / 2.0,
+                c.z - a.1 * c.profondeur / 2.0,
+            );
+            let mur = if avant.0 == 0.0 {
+                2.0 - bz.abs()
+            } else {
+                2.5 - bx.abs()
+            };
             assert!(mur.abs() < 1e-4);
             assert!(p.placement_valide(&c).is_ok());
         }
@@ -677,7 +697,12 @@ mod tests {
     fn l_aimant_colle_deux_meubles_voisins() {
         let mut p = vide();
         let id = poser(&mut p, 0.0, -1.825, 0.0);
-        let b = Bibliotheque { id: 99, x: 1.27, z: -1.7, ..p.bibliotheque(id).unwrap().clone() };
+        let b = Bibliotheque {
+            id: 99,
+            x: 1.27,
+            z: -1.7,
+            ..p.bibliotheque(id).unwrap().clone()
+        };
         let c = p.aligner(b);
         assert!((c.x - 1.2).abs() < 1e-4, "{}", c.x);
         assert!(p.placement_valide(&c).is_ok());
@@ -712,18 +737,28 @@ mod tests {
     fn les_dimensions_de_la_piece_sont_bornees() {
         let mut p = vide();
         p.redimensionner_piece(100.0, 0.0, 9.0).unwrap();
-        assert_eq!((p.piece.largeur, p.piece.profondeur, p.piece.hauteur), (20.0, 2.0, 6.0));
+        assert_eq!(
+            (p.piece.largeur, p.piece.profondeur, p.piece.hauteur),
+            (20.0, 2.0, 6.0)
+        );
     }
 
     #[test]
     fn approfondir_un_meuble_adosse_garde_son_dos_au_mur() {
         let mut p = vide();
         let id = poser(&mut p, 0.0, -1.825, 0.0);
-        let b = Bibliotheque { profondeur: 0.55, hauteur: 0.6, ..p.bibliotheque(id).unwrap().clone() };
+        let b = Bibliotheque {
+            profondeur: 0.55,
+            hauteur: 0.6,
+            ..p.bibliotheque(id).unwrap().clone()
+        };
         p.ajuster(b).unwrap();
         let b = p.bibliotheque(id).unwrap();
         assert!((b.z - b.profondeur / 2.0 + 2.0).abs() < 1e-4);
-        assert_eq!(b.etageres, 3, "pas plus d'étagères que la hauteur n'en permet");
+        assert_eq!(
+            b.etageres, 3,
+            "pas plus d'étagères que la hauteur n'en permet"
+        );
     }
 
     #[test]

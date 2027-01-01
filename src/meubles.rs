@@ -64,8 +64,16 @@ fn caisson(b: &Bibliotheque, avant: f32) -> Vec<Bloc> {
         bloc(Corps, [cx - ep, 0.0, -p], [cx, haut, cz]),
         bloc(Corps, [-cx + ep, plinthe, -p], [cx - ep, haut, -p + 0.01]),
         // Plinthe légèrement en retrait, corniche en deux ressauts.
-        bloc(Corps, [-cx + ep, 0.0, cz - 0.03], [cx - ep, plinthe - ep, cz - 0.01]),
-        bloc(Corps, [-cx - 0.008, haut, -p], [cx + 0.008, haut + 0.02, cz + 0.008]),
+        bloc(
+            Corps,
+            [-cx + ep, 0.0, cz - 0.03],
+            [cx - ep, plinthe - ep, cz - 0.01],
+        ),
+        bloc(
+            Corps,
+            [-cx - 0.008, haut, -p],
+            [cx + 0.008, haut + 0.02, cz + 0.008],
+        ),
         bloc(Corps, [-l, haut + 0.02, -p], [l, h, p]),
     ];
     for y in niveaux(b, plinthe, haut) {
@@ -125,9 +133,17 @@ fn industrielle(b: &Bibliotheque) -> Vec<Bloc> {
         for z in [-p, p - tube] {
             blocs.push(bloc(Acier, [x, 0.0, z], [x + tube, h, z + tube]));
         }
-        blocs.push(bloc(Acier, [x, h - tube, -p + tube], [x + tube, h, p - tube]));
+        blocs.push(bloc(
+            Acier,
+            [x, h - tube, -p + tube],
+            [x + tube, h, p - tube],
+        ));
     }
-    blocs.push(bloc(Acier, [-l + tube, h - tube, -p], [l - tube, h, -p + tube]));
+    blocs.push(bloc(
+        Acier,
+        [-l + tube, h - tube, -p],
+        [l - tube, h, -p + tube],
+    ));
     for y in niveaux(b, 0.12, h) {
         blocs.push(bloc(
             Etagere,
@@ -138,7 +154,11 @@ fn industrielle(b: &Bibliotheque) -> Vec<Bloc> {
         for x in [-l, l - tube] {
             blocs.push(bloc(Acier, [x, y - ep, -p + tube], [x + tube, y, p - tube]));
         }
-        blocs.push(bloc(Acier, [-l + tube, y + 0.07, -p], [l - tube, y + 0.07 + fer, -p + fer]));
+        blocs.push(bloc(
+            Acier,
+            [-l + tube, y + 0.07, -p],
+            [l - tube, y + 0.07 + fer, -p + fer],
+        ));
     }
     blocs
 }
@@ -172,7 +192,11 @@ fn echelle(b: &Bibliotheque) -> Vec<Bloc> {
         let avant = centre_z + (h / 2.0 - y) * angle.tan() - tube / 2.0;
         blocs.push(bloc(Etagere, [-l + tube, y - ep, -p], [l - tube, y, avant]));
         // Petit rebord arrière.
-        blocs.push(bloc(Corps, [-l + tube, y, -p], [l - tube, y + 0.05, -p + 0.012]));
+        blocs.push(bloc(
+            Corps,
+            [-l + tube, y, -p],
+            [l - tube, y + 0.05, -p + 0.012],
+        ));
     }
     blocs
 }
@@ -193,7 +217,10 @@ fn vitrine(b: &Bibliotheque) -> Vec<Bloc> {
     };
     let large = 2.0 * x / portes as f32;
     for i in 0..portes {
-        let (g, d) = (-x + i as f32 * large + 0.0015, -x + (i + 1) as f32 * large - 0.0015);
+        let (g, d) = (
+            -x + i as f32 * large + 0.0015,
+            -x + (i + 1) as f32 * large - 0.0015,
+        );
         blocs.extend([
             bloc(Corps, [g, bas, z0], [g + cadre, haut, z1]),
             bloc(Corps, [d - cadre, bas, z0], [d, haut, z1]),
@@ -206,7 +233,11 @@ fn vitrine(b: &Bibliotheque) -> Vec<Bloc> {
             ),
         ]);
         // Les portes s'ouvrent par paires : poignées côte à côte.
-        let px = if i % 2 == 0 { d - cadre / 2.0 } else { g + cadre / 2.0 };
+        let px = if i % 2 == 0 {
+            d - cadre / 2.0
+        } else {
+            g + cadre / 2.0
+        };
         let py = (bas + haut) / 2.0;
         blocs.push(bloc(
             Laiton,
@@ -273,7 +304,10 @@ mod tests {
                 .collect();
             assert_eq!(hauts.len(), b.etageres as usize, "{b:?}");
             hauts.sort_by(f32::total_cmp);
-            assert!(hauts.windows(2).all(|p| p[1] - p[0] > 0.12), "{b:?} {hauts:?}");
+            assert!(
+                hauts.windows(2).all(|p| p[1] - p[0] > 0.12),
+                "{b:?} {hauts:?}"
+            );
         }
     }
 }

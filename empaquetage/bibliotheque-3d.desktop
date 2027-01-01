@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ma Bibliothèque
+Comment=Construire et visiter sa bibliothèque en 3D
+Exec=bibliotheque-3d
+Icon=bibliotheque-3d
+Terminal=false
+Categories=Education;
+StartupWMClass=bibliotheque-3d

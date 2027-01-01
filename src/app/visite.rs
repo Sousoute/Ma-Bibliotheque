@@ -26,13 +26,22 @@ pub struct Visite {
 
 impl Default for Visite {
     fn default() -> Self {
-        Self { position: (0.0, 0.0), lacet: 0.0, tangage: 0.0, debut: Instant::now() }
+        Self {
+            position: (0.0, 0.0),
+            lacet: 0.0,
+            tangage: 0.0,
+            debut: Instant::now(),
+        }
     }
 }
 
 fn saisir(curseur: &mut CursorOptions, saisi: bool) {
     curseur.visible = !saisi;
-    curseur.grab_mode = if saisi { CursorGrabMode::Locked } else { CursorGrabMode::None };
+    curseur.grab_mode = if saisi {
+        CursorGrabMode::Locked
+    } else {
+        CursorGrabMode::None
+    };
 }
 
 pub fn entrer(
@@ -49,7 +58,10 @@ pub fn entrer(
     };
     fenetre.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
     saisir(&mut curseur, true);
-    *boucle = WinitSettings { focused_mode: UpdateMode::Continuous, ..*boucle };
+    *boucle = WinitSettings {
+        focused_mode: UpdateMode::Continuous,
+        ..*boucle
+    };
 }
 
 pub fn sortir(
@@ -90,8 +102,14 @@ pub fn se_promener(
     let axe = |plus: [KeyCode; 2], moins: [KeyCode; 2]| {
         touches.any_pressed(plus) as i8 as f32 - touches.any_pressed(moins) as i8 as f32
     };
-    let avance = axe([KeyCode::KeyW, KeyCode::ArrowUp], [KeyCode::KeyS, KeyCode::ArrowDown]);
-    let cote = axe([KeyCode::KeyD, KeyCode::ArrowRight], [KeyCode::KeyA, KeyCode::ArrowLeft]);
+    let avance = axe(
+        [KeyCode::KeyW, KeyCode::ArrowUp],
+        [KeyCode::KeyS, KeyCode::ArrowDown],
+    );
+    let cote = axe(
+        [KeyCode::KeyD, KeyCode::ArrowRight],
+        [KeyCode::KeyA, KeyCode::ArrowLeft],
+    );
     let direction = Vec2::new(cote, -avance).normalize_or_zero();
     if direction != Vec2::ZERO {
         let vitesse = if touches.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {

@@ -124,7 +124,9 @@ impl Etat {
         if let Some(etat) = etat {
             self.reference = etat.clone();
             self.projet = etat;
-            self.selection = self.selection.filter(|id| self.projet.bibliotheque(*id).is_some());
+            self.selection = self
+                .selection
+                .filter(|id| self.projet.bibliotheque(*id).is_some());
             self.enregistrer();
         }
     }
@@ -150,7 +152,11 @@ impl Etat {
     }
 
     pub fn tourner_selection(&mut self, degres: f32) {
-        let Some(mut b) = self.selection.and_then(|id| self.projet.bibliotheque(id)).cloned() else {
+        let Some(mut b) = self
+            .selection
+            .and_then(|id| self.projet.bibliotheque(id))
+            .cloned()
+        else {
             return;
         };
         b.angle = (b.angle + degres).rem_euclid(360.0);
