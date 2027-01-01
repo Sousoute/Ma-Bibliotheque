@@ -1,9 +1,11 @@
 //! L'application Bevy : elle affiche le modèle et le modifie.
 mod camera;
+mod decor;
 mod editeur;
 mod etat;
 mod habillage;
 mod livres;
+mod panneau_decor;
 mod panneau_donnees;
 mod panneau_livres;
 mod panneaux;
@@ -66,6 +68,7 @@ pub fn lancer(stockage: Stockage, projet: Projet, a_importer: Vec<PathBuf>) {
         .insert_resource(vue)
         .insert_resource(etat)
         .init_resource::<habillage::Textures>()
+        .init_resource::<decor::Modeles>()
         .init_resource::<visite::Visite>()
         .init_state::<Mode>()
         .add_systems(
@@ -93,6 +96,9 @@ pub fn lancer(stockage: Stockage, projet: Projet, a_importer: Vec<PathBuf>) {
                 (
                     scene::piece,
                     scene::meubles,
+                    decor::decors,
+                    decor::modeles,
+                    (decor::masquer, decor::horloges, decor::eclairer),
                     livres::dessiner,
                     habillage::appliquer,
                 )

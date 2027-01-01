@@ -4,6 +4,8 @@ Construire sa bibliothèque en 3D, y ranger ses livres et la faire visiter. Appl
 
 ![Visite de la bibliothèque](docs/images/visite.jpg)
 
+![Décorer la pièce](docs/images/decor.jpg)
+
 ![Les livres sur leur étagère](docs/images/livres.jpg)
 
 ## État
@@ -11,7 +13,7 @@ Construire sa bibliothèque en 3D, y ranger ses livres et la faire visiter. Appl
 - [x] **Étape 1 :** pièce, bibliothèques, agencement, visite
 - [x] **Étape 2 :** livres, scan des codes-barres, rangement
 - [x] **Étape 3 :** import PDF et EPUB, sauvegarde
-- [ ] **Étape 4 :** décorations, portes, fenêtres, éclairage
+- [x] **Étape 4 :** décorations, portes, fenêtres, éclairage
 
 ## Lancer
 
@@ -28,7 +30,7 @@ Il faut Ubuntu 22.04, Debian 12 ou plus récent, et une carte graphique compatib
 
 | Construire | |
 |---|---|
-| Clic, puis glisser | choisir, déplacer une bibliothèque |
+| Clic, puis glisser | choisir, déplacer un meuble ou un objet |
 | Clic droit, molette enfoncée, molette | tourner, décaler, zoomer |
 | R, Ctrl+D, Suppr | tourner de 90°, dupliquer, supprimer |
 | Ctrl+Z, Ctrl+Y | annuler, rétablir |
@@ -38,6 +40,8 @@ Dans l'onglet Livres : glisser un livre le change d'étagère, Suppr le renvoie 
 En visite : ZQSD ou flèches pour marcher, souris pour regarder, Maj pour courir, clic pour prendre un livre, Échap pour quitter.
 
 Importer des PDF ou des EPUB : depuis l'onglet Livres, ou `./Ma_Bibliotheque-*-x86_64.AppImage livre.pdf`. L'onglet Données sauvegarde et restaure toute la bibliothèque dans un seul fichier ZIP.
+
+L'onglet Décor contient les objets à poser et l'import de modèles GLB ou glTF. La lumière et l'affichage allégé se règlent dans l'onglet Pièce.
 
 Tout est enregistré automatiquement dans `~/.local/share/bibliotheque-3d/`. Seul l'ISBN des livres ajoutés est envoyé, à la BnF et à Open Library, pour trouver leur fiche.
 

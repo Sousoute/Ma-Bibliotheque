@@ -6,6 +6,7 @@ use std::{
 
 use bevy::prelude::*;
 use bibliotheque_3d::{
+    decors::Decor,
     historique::Historique,
     isbn,
     livres::{Critere, Livre},
@@ -33,6 +34,7 @@ pub enum Onglet {
     #[default]
     Piece,
     Meubles,
+    Decor,
     Livres,
     Donnees,
 }
@@ -72,14 +74,40 @@ impl Cible {
     }
 }
 
-/// Meuble en cours de déplacement : il ne rejoint le projet qu'une fois posé.
+/// Ce que l'on peut choisir et déplacer dans la pièce.
+#[derive(Clone)]
+pub enum Element {
+    Meuble(Bibliotheque),
+    Decor(Decor),
+}
+
+impl Element {
+    pub fn id(&self) -> u32 {
+        match self {
+            Self::Meuble(b) => b.id,
+            Self::Decor(d) => d.id,
+        }
+    }
+
+    /// Bas du volume, et boîte dont la hauteur est le sommet.
+    pub fn volume(&self) -> (f32, Bibliotheque) {
+        match self {
+            Self::Meuble(b) => (0.0, b.clone()),
+            Self::Decor(d) => (d.y, d.boite()),
+        }
+    }
+}
+
+/// Objet en cours de déplacement : il ne rejoint le projet qu'une fois posé.
 pub struct Glissement {
-    pub depart: Bibliotheque,
-    pub candidat: Bibliotheque,
+    pub depart: Element,
+    pub candidat: Element,
     pub valide: bool,
-    /// Plan horizontal suivi par la souris, et écart au centre du meuble.
+    /// Plan horizontal suivi par la souris, et écart au centre de l'objet.
     pub hauteur: f32,
     pub decalage: Vec2,
+    /// Le long d'un mur : écart au bas de l'objet, de côté et en hauteur.
+    pub decalage_mur: Option<Vec2>,
     pub curseur: Vec2,
     pub commence: bool,
 }
@@ -99,6 +127,7 @@ pub struct EnMain {
 pub enum Destination {
     Surface(Cible),
     Couverture(u32),
+    Decor(u32),
 }
 
 /// Nom du fichier copié et couleur dominante.
@@ -122,6 +151,8 @@ pub struct Etat {
     pub selection: Option<u32>,
     pub glissement: Option<Glissement>,
     pub aimant: bool,
+    /// Affichage allégé, pour un ordinateur modeste.
+    pub legere: bool,
     pub message: Option<Message>,
     pub onglet: Onglet,
     pub livre: Option<u32>,
@@ -149,6 +180,7 @@ impl Etat {
         let (envoi_image, images) = mpsc::channel();
         Self {
             precedent: stockage.precedent().is_some(),
+            legere: stockage.qualite_legere(),
             recherches: Recherches::new(stockage.dossier_couvertures()),
             reference: projet.clone(),
             enregistre: projet.clone(),
@@ -234,9 +266,7 @@ impl Etat {
         if let Some(etat) = etat {
             self.reference = etat.clone();
             self.projet = etat;
-            self.selection = self
-                .selection
-                .filter(|id| self.projet.bibliotheque(*id).is_some());
+            self.selection = self.selection.filter(|id| self.projet.element_existe(*id));
             self.livre = self.livre.filter(|id| self.projet.livre(*id).is_some());
             self.en_main = None;
             self.enregistrer();
@@ -394,6 +424,16 @@ impl Etat {
     }
 
     pub fn tourner_selection(&mut self, degres: f32) {
+        if let Some(mut d) = self.selection.and_then(|id| self.projet.decor(id)).cloned() {
+            if d.objet.accroche() {
+                return;
+            }
+            d.angle = (d.angle + degres).rem_euclid(360.0);
+            if let Err(refus) = self.projet.ajuster_decor(d) {
+                self.dire(refus.message());
+            }
+            return;
+        }
         let Some(mut b) = self
             .selection
             .and_then(|id| self.projet.bibliotheque(id))

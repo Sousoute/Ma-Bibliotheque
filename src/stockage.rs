@@ -16,7 +16,8 @@ use crate::{
 /// 1 : pièce et meubles. 2 : livres ; les données de la version 1 se lisent
 /// telles quelles, mais l'application 0.1 perdrait les livres en les ouvrant.
 /// 3 : fichiers rattachés, et état précédant une restauration.
-const VERSION: i64 = 3;
+/// 4 : décor et éclairage.
+const VERSION: i64 = 4;
 const PRECEDENT: &str =
     "CREATE TABLE precedent (id INTEGER PRIMARY KEY CHECK (id = 1), contenu TEXT NOT NULL);";
 const COTE_IMAGE_MAX: u32 = 2048;
@@ -99,9 +100,10 @@ impl Stockage {
                  COMMIT;"
             ))?;
         } else if version < VERSION {
+            let precedent = if version < 3 { PRECEDENT } else { "" };
             base.execute_batch(&format!(
                 "BEGIN EXCLUSIVE;
-                 {PRECEDENT}
+                 {precedent}
                  PRAGMA user_version = {VERSION};
                  COMMIT;"
             ))?;
@@ -160,8 +162,27 @@ impl Stockage {
         &self.dossier
     }
 
+    /// Les réglages propres à cet ordinateur, hors de la bibliothèque.
+    pub fn qualite_legere(&self) -> bool {
+        self.dossier.join("qualite-legere").exists()
+    }
+
+    pub fn regler_qualite(&self, legere: bool) -> Result<(), Erreur> {
+        let marque = self.dossier.join("qualite-legere");
+        match legere {
+            true => fs::write(marque, ""),
+            false if marque.exists() => fs::remove_file(marque),
+            false => Ok(()),
+        }
+        .map_err(|e| Erreur::Acces(e.to_string()))
+    }
+
     pub fn dossier_couvertures(&self) -> PathBuf {
         self.dossier.join("couvertures")
+    }
+
+    pub fn dossier_modeles(&self) -> PathBuf {
+        self.dossier.join("modeles")
     }
 
     pub fn dossier_images(&self) -> PathBuf {

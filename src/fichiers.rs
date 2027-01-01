@@ -209,7 +209,7 @@ fn entree(archive: &mut zip::ZipArchive<fs::File>, nom: &str, max: u64) -> Optio
     (octets.len() as u64 <= max).then_some(octets)
 }
 
-fn sans_pourcents(chemin: &str) -> String {
+pub fn sans_pourcents(chemin: &str) -> String {
     let o = chemin.as_bytes();
     let (mut sortie, mut i) = (Vec::new(), 0);
     while i < o.len() {

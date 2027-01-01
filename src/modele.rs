@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{livres::Livre, rangement::Rayon};
+use crate::{decors::Decor, livres::Livre, rangement::Rayon};
 
 pub const COTE_MIN: f32 = 2.0;
 pub const COTE_MAX: f32 = 20.0;
@@ -118,8 +118,17 @@ impl Mur {
         }
     }
 
+    fn d_angle(angle: f32) -> Self {
+        match (angle / 90.0).round().rem_euclid(4.0) as i32 {
+            1 => Self::Gauche,
+            2 => Self::Entree,
+            3 => Self::Droite,
+            _ => Self::Fond,
+        }
+    }
+
     /// Angle d'un meuble adossé à ce mur et tourné vers la pièce.
-    fn angle(self) -> f32 {
+    pub fn angle(self) -> f32 {
         match self {
             Self::Fond => 0.0,
             Self::Gauche => 90.0,
@@ -137,6 +146,33 @@ pub struct Piece {
     pub sol: Surface,
     pub plafond: Surface,
     pub murs: [Surface; 4],
+    #[serde(default)]
+    pub ambiance: Ambiance,
+    /// Force des lampes du plafond ; 0 les éteint.
+    #[serde(default = "plein")]
+    pub eclairage: f32,
+}
+
+fn plein() -> f32 {
+    1.0
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Ambiance {
+    Jour,
+    #[default]
+    Soir,
+}
+
+impl Ambiance {
+    pub const TOUTES: [Ambiance; 2] = [Self::Jour, Self::Soir];
+
+    pub fn nom(self) -> &'static str {
+        match self {
+            Self::Jour => "Jour",
+            Self::Soir => "Soir",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -298,9 +334,9 @@ pub enum Refus {
 impl Refus {
     pub fn message(self) -> &'static str {
         match self {
-            Self::HorsPiece => "Impossible : le meuble sortirait de la pièce.",
-            Self::TropHaut => "Impossible : le meuble serait plus haut que le plafond.",
-            Self::Chevauchement => "Impossible : le meuble en chevaucherait un autre.",
+            Self::HorsPiece => "Impossible : l'objet sortirait de la pièce.",
+            Self::TropHaut => "Impossible : l'objet serait plus haut que le plafond.",
+            Self::Chevauchement => "Impossible : il n'y a pas la place à cet endroit.",
         }
     }
 }
@@ -314,6 +350,8 @@ pub struct Projet {
     pub livres: Vec<Arc<Livre>>,
     #[serde(default)]
     pub rayons: Vec<Rayon>,
+    #[serde(default)]
+    pub decors: Vec<Decor>,
 }
 
 impl Default for Projet {
@@ -330,11 +368,14 @@ impl Default for Projet {
                     ..mur()
                 },
                 murs: [mur(), mur(), mur(), mur()],
+                ambiance: Ambiance::Soir,
+                eclairage: 1.0,
             },
             bibliotheques: Vec::new(),
             prochain_id: 1,
             livres: Vec::new(),
             rayons: Vec::new(),
+            decors: Vec::new(),
         };
         projet.ajouter(Style::Classique);
         projet
@@ -346,7 +387,6 @@ impl Projet {
         self.bibliotheques.iter().find(|b| b.id == id)
     }
 
-    /// Vérifie un emplacement, en ignorant le meuble de même identifiant.
     /// Refuse un projet qui mettrait l'application en défaut, par exemple
     /// une sauvegarde modifiée à la main.
     pub fn verifier(&self) -> Result<(), &'static str> {
@@ -356,6 +396,7 @@ impl Projet {
         if !entre(p.largeur, cotes)
             || !entre(p.profondeur, cotes)
             || !entre(p.hauteur, (HAUTEUR_MIN, HAUTEUR_MAX))
+            || !entre(p.eclairage, (0.0, 2.0))
             || [&p.sol, &p.plafond]
                 .into_iter()
                 .chain(&p.murs)
@@ -374,6 +415,16 @@ impl Projet {
                 && (1..=b.etageres_max().max(1)).contains(&b.etageres);
             if !bon || !ids.insert(b.id) || b.id >= self.prochain_id {
                 return Err("bibliothèque hors limites");
+            }
+        }
+        for d in &self.decors {
+            let bon = d.taille.iter().all(|t| entre(*t, (0.01, COTE_MAX)))
+                && entre(d.x, (-COTE_MAX, COTE_MAX))
+                && entre(d.z, (-COTE_MAX, COTE_MAX))
+                && entre(d.y, (0.0, HAUTEUR_MAX))
+                && d.angle.is_finite();
+            if !bon || !ids.insert(d.id) || d.id >= self.prochain_id {
+                return Err("décor hors limites");
             }
         }
         let mut ids = std::collections::HashSet::new();
@@ -397,7 +448,27 @@ impl Projet {
         Ok(())
     }
 
-    pub fn placement_valide(&self, b: &Bibliotheque) -> Result<(), Refus> {
+    /// Ce qui occupe la pièce : bas du volume, et boîte posée au sol dont
+    /// `hauteur` est le sommet.
+    fn volumes(&self) -> Vec<(f32, Bibliotheque)> {
+        self.bibliotheques
+            .iter()
+            .map(|b| (0.0, b.clone()))
+            .chain(
+                self.decors
+                    .iter()
+                    .filter(|d| !d.objet.se_traverse())
+                    .map(|d| (d.y, d.boite())),
+            )
+            .collect()
+    }
+
+    fn volume_valide(
+        &self,
+        bas: f32,
+        b: &Bibliotheque,
+        autres: &[(f32, Bibliotheque)],
+    ) -> Result<(), Refus> {
         let (ex, ez) = b.demi_emprise();
         if b.x.abs() + ex > self.piece.largeur / 2.0 + TOLERANCE
             || b.z.abs() + ez > self.piece.profondeur / 2.0 + TOLERANCE
@@ -407,14 +478,141 @@ impl Projet {
         if b.hauteur > self.piece.hauteur + TOLERANCE {
             return Err(Refus::TropHaut);
         }
-        if self
-            .bibliotheques
-            .iter()
-            .any(|autre| autre.id != b.id && b.chevauche(autre))
-        {
+        if autres.iter().any(|(autre_bas, autre)| {
+            autre.id != b.id
+                && bas < autre.hauteur - TOLERANCE
+                && *autre_bas < b.hauteur - TOLERANCE
+                && b.chevauche(autre)
+        }) {
             return Err(Refus::Chevauchement);
         }
         Ok(())
+    }
+
+    /// Vérifie un emplacement, en ignorant le meuble de même identifiant.
+    pub fn placement_valide(&self, b: &Bibliotheque) -> Result<(), Refus> {
+        self.volume_valide(0.0, b, &self.volumes())
+    }
+
+    pub fn decor_valide(&self, d: &Decor) -> Result<(), Refus> {
+        let autres = if d.objet.se_traverse() {
+            Vec::new()
+        } else {
+            self.volumes()
+        };
+        self.volume_valide(d.y, &d.boite(), &autres)
+    }
+
+    pub fn element_existe(&self, id: u32) -> bool {
+        self.bibliotheque(id).is_some() || self.decor(id).is_some()
+    }
+
+    pub fn decor(&self, id: u32) -> Option<&Decor> {
+        self.decors.iter().find(|d| d.id == id)
+    }
+
+    /// Ramène un décor dans la pièce, contre son mur s'il est accroché.
+    fn ramener_decor(&self, d: &mut Decor, mur: Option<Mur>) {
+        let h = self.piece.hauteur;
+        d.y = if d.objet.accroche() {
+            d.y.clamp(0.0, (h - d.taille[1]).max(0.0))
+        } else {
+            0.0
+        };
+        let mut b = d.boite();
+        if let Some(mur) = mur {
+            self.adosser(&mut b, mur);
+        }
+        self.ramener(&mut b);
+        (d.x, d.z, d.angle) = (b.x, b.z, b.angle);
+    }
+
+    pub fn remplacer_decor(&mut self, d: Decor) -> Result<(), Refus> {
+        self.decor_valide(&d)?;
+        if let Some(place) = self.decors.iter_mut().find(|a| a.id == d.id) {
+            *place = d;
+        }
+        Ok(())
+    }
+
+    /// Change les mesures, l'angle ou l'aspect d'un décor.
+    pub fn ajuster_decor(&mut self, mut d: Decor) -> Result<(), Refus> {
+        let mur = d.objet.accroche().then(|| Mur::d_angle(d.angle));
+        self.ramener_decor(&mut d, mur);
+        self.remplacer_decor(d)
+    }
+
+    /// Aimante un décor que l'on déplace. Un objet accroché reste sur un mur.
+    pub fn aligner_decor(&self, mut d: Decor, aimant: bool) -> Decor {
+        let (mur, distance) = self.mur_proche(d.x, d.z);
+        let colle = d.objet.accroche()
+            || (aimant && d.objet.s_adosse() && distance < d.taille[2] / 2.0 + PORTEE_MUR);
+        if aimant {
+            for v in [&mut d.x, &mut d.z, &mut d.y] {
+                *v = (*v / PAS_GRILLE).round() * PAS_GRILLE;
+            }
+        }
+        if d.objet == crate::decors::Objet::Porte {
+            d.y = 0.0;
+        }
+        self.ramener_decor(&mut d, colle.then_some(mur));
+        d
+    }
+
+    /// Ajoute un décor à une place libre ; `None` s'il n'y en a plus.
+    pub fn ajouter_decor(&mut self, mut d: Decor) -> Option<u32> {
+        let k = (self.piece.hauteur / d.taille[1]).min(1.0);
+        if d.objet.se_deforme() {
+            d.taille[1] *= k;
+        } else {
+            d.taille = d.taille.map(|t| t * k);
+        }
+        d.y = d.y.min(self.piece.hauteur - d.taille[1]);
+        d.id = u32::MAX;
+        let autres = if d.objet.se_traverse() {
+            Vec::new()
+        } else {
+            self.volumes()
+        };
+        let (x, z, angle) = if d.objet.accroche() || d.objet.s_adosse() {
+            self.place_libre_parmi(&d.boite(), d.y, &autres, !d.objet.accroche())?
+        } else {
+            self.place_centrale(&d.boite(), &autres)?
+        };
+        (d.x, d.z, d.angle) = (x, z, angle);
+        d.id = self.prochain_id;
+        self.prochain_id += 1;
+        let id = d.id;
+        self.decors.push(d);
+        Some(id)
+    }
+
+    /// La place libre la plus proche du centre de la pièce.
+    fn place_centrale(
+        &self,
+        modele: &Bibliotheque,
+        autres: &[(f32, Bibliotheque)],
+    ) -> Option<(f32, f32, f32)> {
+        let pas = 0.2;
+        let (nx, nz) = (
+            (self.piece.largeur / 2.0 / pas) as i32,
+            (self.piece.profondeur / 2.0 / pas) as i32,
+        );
+        let mut places: Vec<(f32, f32)> = (-nx..=nx)
+            .flat_map(|i| (-nz..=nz).map(move |j| (i as f32 * pas, j as f32 * pas)))
+            .collect();
+        places.sort_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
+        places.into_iter().find_map(|(x, z)| {
+            let essai = Bibliotheque {
+                x,
+                z,
+                angle: 0.0,
+                ..modele.clone()
+            };
+            self.volume_valide(0.0, &essai, autres)
+                .is_ok()
+                .then_some((x, z, 0.0))
+        })
     }
 
     /// Remplace le meuble de même identifiant si le résultat est valide.
@@ -445,6 +643,7 @@ impl Projet {
 
     pub fn supprimer(&mut self, id: u32) {
         self.bibliotheques.retain(|b| b.id != id);
+        self.decors.retain(|d| d.id != id);
     }
 
     fn inserer(&mut self, mut b: Bibliotheque) -> Option<u32> {
@@ -467,6 +666,9 @@ impl Projet {
 
     /// Duplique un meuble, juste à côté de l'original si c'est possible.
     pub fn dupliquer(&mut self, id: u32) -> Option<u32> {
+        if let Some(d) = self.decor(id).cloned() {
+            return self.dupliquer_decor(d);
+        }
         let original = self.bibliotheque(id)?.clone();
         for sens in [1.0, -1.0] {
             let mut copie = original.clone();
@@ -484,8 +686,35 @@ impl Projet {
         self.inserer(original)
     }
 
-    /// Cherche une place contre les murs, puis au milieu de la pièce.
+    fn dupliquer_decor(&mut self, original: Decor) -> Option<u32> {
+        for sens in [1.0, -1.0] {
+            let mut copie = original.clone();
+            let [d, _] = copie.boite().axes();
+            copie.id = self.prochain_id;
+            copie.x += d.0 * copie.taille[0] * sens;
+            copie.z += d.1 * copie.taille[0] * sens;
+            if self.decor_valide(&copie).is_ok() {
+                self.prochain_id += 1;
+                let id = copie.id;
+                self.decors.push(copie);
+                return Some(id);
+            }
+        }
+        self.ajouter_decor(original)
+    }
+
     fn place_libre(&self, modele: &Bibliotheque) -> Option<(f32, f32, f32)> {
+        self.place_libre_parmi(modele, 0.0, &self.volumes(), true)
+    }
+
+    /// Cherche une place contre les murs, puis, si `milieu`, dans la pièce.
+    fn place_libre_parmi(
+        &self,
+        modele: &Bibliotheque,
+        bas: f32,
+        autres: &[(f32, Bibliotheque)],
+        milieu: bool,
+    ) -> Option<(f32, f32, f32)> {
         let mut essai = modele.clone();
         essai.id = u32::MAX;
         for mur in Mur::TOUS {
@@ -502,10 +731,13 @@ impl Projet {
                     Mur::Gauche | Mur::Droite => (0.0, ecart),
                 };
                 self.adosser(&mut essai, mur);
-                if self.placement_valide(&essai).is_ok() {
+                if self.volume_valide(bas, &essai, autres).is_ok() {
                     return Some((essai.x, essai.z, essai.angle));
                 }
             }
+        }
+        if !milieu {
+            return None;
         }
         essai.angle = 0.0;
         let pas = 0.25;
@@ -517,7 +749,7 @@ impl Projet {
             for j in 0..=nx {
                 essai.x = j as f32 * pas - self.piece.largeur / 2.0;
                 essai.z = i as f32 * pas - self.piece.profondeur / 2.0;
-                if self.placement_valide(&essai).is_ok() {
+                if self.volume_valide(bas, &essai, autres).is_ok() {
                     return Some((essai.x, essai.z, essai.angle));
                 }
             }
@@ -547,18 +779,22 @@ impl Projet {
         b.z = b.z.clamp(-mz, mz);
     }
 
-    /// Aimante un meuble que l'on déplace : murs, puis voisins, puis grille.
-    pub fn aligner(&self, mut b: Bibliotheque) -> Bibliotheque {
+    fn mur_proche(&self, x: f32, z: f32) -> (Mur, f32) {
         let (dx, dz) = (self.piece.largeur / 2.0, self.piece.profondeur / 2.0);
-        let (mur, distance) = [
-            (Mur::Fond, b.z + dz),
-            (Mur::Entree, dz - b.z),
-            (Mur::Gauche, b.x + dx),
-            (Mur::Droite, dx - b.x),
+        [
+            (Mur::Fond, z + dz),
+            (Mur::Entree, dz - z),
+            (Mur::Gauche, x + dx),
+            (Mur::Droite, dx - x),
         ]
         .into_iter()
         .min_by(|a, b| a.1.total_cmp(&b.1))
-        .expect("quatre murs");
+        .expect("quatre murs")
+    }
+
+    /// Aimante un meuble que l'on déplace : murs, puis voisins, puis grille.
+    pub fn aligner(&self, mut b: Bibliotheque) -> Bibliotheque {
+        let (mur, distance) = self.mur_proche(b.x, b.z);
         b.x = (b.x / PAS_GRILLE).round() * PAS_GRILLE;
         b.z = (b.z / PAS_GRILLE).round() * PAS_GRILLE;
         if distance < b.profondeur / 2.0 + PORTEE_MUR {
@@ -608,21 +844,51 @@ impl Projet {
                 b.z += gz.copysign(gz * b.z);
             }
         }
-        for b in &essai.bibliotheques {
-            essai.placement_valide(b)?;
+        let plafond = essai.piece.hauteur;
+        for d in &mut essai.decors {
+            let (ex, ez) = d.boite().demi_emprise();
+            if self.piece.largeur / 2.0 - d.x.abs() - ex < 0.02 {
+                d.x += gx.copysign(gx * d.x);
+            }
+            if self.piece.profondeur / 2.0 - d.z.abs() - ez < 0.02 {
+                d.z += gz.copysign(gz * d.z);
+            }
+            // Un cadre descend avec le plafond, tant qu'il a la place.
+            d.y = d.y.min((plafond - d.taille[1]).max(0.0));
+        }
+        let volumes = essai.volumes();
+        for (bas, b) in &volumes {
+            essai.volume_valide(*bas, b, &volumes)?;
+        }
+        for d in &essai.decors {
+            essai.decor_valide(d)?;
         }
         *self = essai;
         Ok(())
     }
 
-    fn libre(&self, x: f32, z: f32, rayon: f32) -> bool {
+    /// Ce que l'on contourne en marchant.
+    fn obstacles(&self) -> Vec<Bibliotheque> {
+        let decors = self
+            .decors
+            .iter()
+            .filter(|d| !d.objet.se_traverse() && !d.objet.accroche());
+        self.bibliotheques
+            .iter()
+            .cloned()
+            .chain(decors.map(Decor::boite))
+            .collect()
+    }
+
+    fn libre(&self, obstacles: &[Bibliotheque], x: f32, z: f32, rayon: f32) -> bool {
         x.abs() + rayon <= self.piece.largeur / 2.0
             && z.abs() + rayon <= self.piece.profondeur / 2.0
-            && self.bibliotheques.iter().all(|b| b.distance(x, z) >= rayon)
+            && obstacles.iter().all(|b| b.distance(x, z) >= rayon)
     }
 
     /// Point libre d'où commencer la visite : côté entrée, face au fond.
     pub fn depart_visite(&self, rayon: f32) -> Option<(f32, f32)> {
+        let obstacles = self.obstacles();
         let pas = 0.1;
         let (nx, nz) = (
             (self.piece.largeur / 2.0 / pas) as i32,
@@ -630,7 +896,7 @@ impl Projet {
         );
         (-nx..=nx)
             .flat_map(|i| (-nz..=nz).map(move |j| (i as f32 * pas, j as f32 * pas)))
-            .filter(|&(x, z)| self.libre(x, z, rayon))
+            .filter(|&(x, z)| self.libre(&obstacles, x, z, rayon))
             .min_by(|a, b| {
                 let ecart = |p: &(f32, f32)| p.0.hypot(p.1 - self.piece.profondeur * 0.3);
                 ecart(a).total_cmp(&ecart(b))
@@ -645,15 +911,16 @@ impl Projet {
         rayon: f32,
     ) -> (f32, f32) {
         // Petits pas : on ne traverse pas un meuble, même si l'image saccade.
+        let obstacles = self.obstacles();
         let n = (dx.hypot(dz) / 0.05).ceil().max(1.0) as i32;
         let (px, pz) = (dx / n as f32, dz / n as f32);
         for _ in 0..n {
-            if self.libre(x + px, z + pz, rayon) {
+            if self.libre(&obstacles, x + px, z + pz, rayon) {
                 x += px;
                 z += pz;
-            } else if self.libre(x + px, z, rayon) {
+            } else if self.libre(&obstacles, x + px, z, rayon) {
                 x += px;
-            } else if self.libre(x, z + pz, rayon) {
+            } else if self.libre(&obstacles, x, z + pz, rayon) {
                 z += pz;
             } else {
                 break;
@@ -702,6 +969,69 @@ mod tests {
             ..b
         };
         assert_eq!(p.placement_valide(&dessus), Err(Refus::Chevauchement));
+    }
+
+    #[test]
+    fn un_cadre_tient_au_dessus_d_un_meuble_bas_mais_pas_derriere_un_haut() {
+        use crate::decors::{Decor, Objet};
+        let mut p = vide();
+        let id = p.ajouter(Style::Classique).unwrap();
+        let mut bas = p.bibliotheque(id).unwrap().clone();
+        (bas.hauteur, bas.etageres) = (1.0, 3);
+        p.remplacer(bas.clone()).unwrap();
+        let cadre = p.ajouter_decor(Decor::new(Objet::Cadre)).unwrap();
+        let c = p.decor(cadre).unwrap().clone();
+        assert!((c.x - bas.x).abs() < 1e-3 && c.y > 1.0, "{c:?}");
+        bas.hauteur = 2.2;
+        assert_eq!(p.remplacer(bas), Err(Refus::Chevauchement));
+    }
+
+    #[test]
+    fn tous_les_decors_se_posent_se_dupliquent_et_s_ajustent() {
+        use crate::decors::{Decor, Objet};
+        let mut p = vide();
+        p.redimensionner_piece(8.0, 8.0, 2.7).unwrap();
+        for o in Objet::CATALOGUE {
+            let id = p.ajouter_decor(Decor::new(o)).unwrap();
+            let copie = p.dupliquer(id).unwrap();
+            let mut d = p.decor(copie).unwrap().clone();
+            assert!(p.decor_valide(&d).is_ok(), "{d:?}");
+            d.taille = d.taille.map(|t| t * 0.9);
+            p.ajuster_decor(d).unwrap();
+        }
+        assert!(p.verifier().is_ok());
+        p.supprimer(p.decors[0].id);
+        assert_eq!(p.decors.len(), Objet::CATALOGUE.len() * 2 - 1);
+    }
+
+    #[test]
+    fn un_objet_mural_reste_au_mur_et_suit_la_piece() {
+        use crate::decors::{Decor, Objet};
+        let mut p = vide();
+        let id = p.ajouter_decor(Decor::new(Objet::Fenetre)).unwrap();
+        let mut d = p.decor(id).unwrap().clone();
+        (d.x, d.z, d.y) = (2.0, 0.4, 9.0);
+        let d = p.aligner_decor(d, true);
+        assert_eq!(d.angle, 270.0);
+        assert!((d.x + d.taille[2] / 2.0 - 2.5).abs() < 1e-4);
+        assert!((d.y + d.taille[1] - 2.7).abs() < 1e-4);
+        p.remplacer_decor(d).unwrap();
+        p.redimensionner_piece(7.0, 4.0, 2.4).unwrap();
+        let d = p.decor(id).unwrap();
+        assert!((d.x + d.taille[2] / 2.0 - 3.5).abs() < 1e-4);
+        assert!(p.decor_valide(d).is_ok());
+    }
+
+    #[test]
+    fn on_marche_sur_un_tapis_mais_pas_a_travers_un_fauteuil() {
+        use crate::decors::{Decor, Objet};
+        let mut p = vide();
+        p.ajouter_decor(Decor::new(Objet::Tapis)).unwrap();
+        let (x, _) = p.deplacer((-2.0, 0.0), (4.0, 0.0), 0.25);
+        assert!(x > 1.9);
+        p.ajouter_decor(Decor::new(Objet::Fauteuil)).unwrap();
+        let (x, _) = p.deplacer((-2.0, 0.0), (4.0, 0.0), 0.25);
+        assert!(x < -0.5);
     }
 
     #[test]
@@ -858,7 +1188,7 @@ mod tests {
         let mut p = vide();
         poser(&mut p, 0.0, 0.0, 0.0);
         let (x, z) = p.depart_visite(0.25).unwrap();
-        assert!(p.libre(x, z, 0.25));
+        assert!(p.libre(&p.obstacles(), x, z, 0.25));
     }
 
     #[test]

@@ -60,6 +60,10 @@ fn references(p: &Projet) -> BTreeSet<String> {
     for surface in [&s.sol, &s.plafond].into_iter().chain(&s.murs) {
         r.extend(surface.image.iter().map(|n| format!("images/{n}")));
     }
+    for d in &p.decors {
+        r.extend(d.image.iter().map(|n| format!("images/{n}")));
+        r.extend(d.modele.iter().map(|m| format!("modeles/{m}")));
+    }
     for l in &p.livres {
         r.extend(l.couverture.iter().map(|n| format!("couvertures/{n}")));
         r.extend(l.fichiers.iter().map(|f| format!("fichiers/{}", f.chemin)));
@@ -70,6 +74,7 @@ fn references(p: &Projet) -> BTreeSet<String> {
 fn reference_sure(chemin: &str) -> bool {
     match chemin.split_once('/') {
         Some(("images" | "couvertures", nom)) => nom_sur(nom),
+        Some(("modeles", reste)) => crate::modeles3d::chemin_sur(reste),
         Some(("fichiers", reste)) => Fichier {
             chemin: reste.into(),
         }
@@ -220,6 +225,14 @@ pub fn lire(archive: &Path, donnees: &Path) -> Result<Restauration, String> {
                 remplacer("images", n);
             }
         }
+        for d in &mut projet.decors {
+            if let Some(n) = &mut d.image {
+                remplacer("images", n);
+            }
+            if let Some(m) = &mut d.modele {
+                remplacer("modeles", m);
+            }
+        }
         for l in &mut projet.livres {
             let l = std::sync::Arc::make_mut(l);
             if let Some(n) = &mut l.couverture {
@@ -239,13 +252,17 @@ pub fn lire(archive: &Path, donnees: &Path) -> Result<Restauration, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::livres::{Critere, Livre};
+    use crate::{
+        decors::{Decor, Objet},
+        livres::{Critere, Livre},
+    };
 
     fn donnees(dossier: &Path, contenu: &[u8]) -> Projet {
         for r in [
             "images/mur.png",
             "couvertures/1.png",
             "fichiers/abc/Livre.pdf",
+            "modeles/def/Vase.glb",
         ] {
             let c = dossier.join(r);
             fs::create_dir_all(c.parent().unwrap()).unwrap();
@@ -262,6 +279,9 @@ mod tests {
             ..Livre::new(None)
         });
         p.tout_ranger(Critere::Titre);
+        let mut d = Decor::new(Objet::Modele);
+        d.modele = Some("def/Vase.glb".into());
+        p.ajouter_decor(d).unwrap();
         p
     }
 

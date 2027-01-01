@@ -9,13 +9,15 @@ use std::{
 
 use bevy::prelude::*;
 use bibliotheque_3d::{
+    decors::{Decor, Objet},
     fichiers::{self, Fichier, Format, Infos},
     modele::{Couleur, Projet},
+    modeles3d,
     sauvegarde::{self, Bilan, Restauration},
     stockage::enregistrer_couverture,
 };
 
-use super::etat::Etat;
+use super::{etat::Etat, panneau_decor};
 
 /// Un fichier copié, qui attend de savoir à quel livre il appartient.
 pub struct Import {
@@ -35,6 +37,7 @@ enum Nouvelle {
     LotFini,
     Sauvegarde(Result<Bilan, String>),
     Restauration(Result<Box<Restauration>, String>),
+    Modele(Option<Result<(String, [f32; 3]), String>>),
     Abandon,
     Panne(String),
 }
@@ -46,6 +49,7 @@ pub struct Taches {
     refus: Vec<String>,
     /// Sauvegarde ou restauration en cours.
     pub occupe: Option<&'static str>,
+    pub modele_en_cours: bool,
 }
 
 impl Default for Taches {
@@ -57,6 +61,7 @@ impl Default for Taches {
             lots: 0,
             refus: Vec::new(),
             occupe: None,
+            modele_en_cours: false,
         }
     }
 }
@@ -118,6 +123,19 @@ pub fn importer(etat: &mut Etat, chemins: Vec<PathBuf>, livre: Option<u32>) {
             });
         }
         let _ = envoi.send(Nouvelle::LotFini);
+    });
+}
+
+pub fn importer_modele(etat: &mut Etat) {
+    let Some(donnees) = donnees(etat) else { return };
+    etat.taches.modele_en_cours = true;
+    etat.taches.lancer(move |envoi| {
+        let choix = rfd::FileDialog::new()
+            .set_title("Importer un modèle 3D")
+            .add_filter("Modèles glTF", &["glb", "gltf", "GLB", "GLTF"])
+            .pick_file();
+        let resultat = choix.map(|c| modeles3d::importer(&c, &donnees.join("modeles")));
+        let _ = envoi.send(Nouvelle::Modele(resultat));
     });
 }
 
@@ -256,6 +274,23 @@ pub fn recevoir(mut etat: ResMut<Etat>) {
                         texte += &format!("\nEt {} autres refus.", refus.len() - 5);
                     }
                     etat.dire_longtemps(texte);
+                }
+            }
+            Nouvelle::Modele(r) => {
+                etat.taches.modele_en_cours = false;
+                match r {
+                    Some(Ok((chemin, taille))) => {
+                        let d = Decor {
+                            modele: Some(chemin),
+                            taille,
+                            ..Decor::new(Objet::Modele)
+                        };
+                        panneau_decor::ajouter(etat, d);
+                    }
+                    Some(Err(e)) => {
+                        etat.dire_longtemps(format!("Ce modèle n'a pas été importé : {e}."));
+                    }
+                    None => {}
                 }
             }
             Nouvelle::Abandon => etat.taches.occupe = None,
