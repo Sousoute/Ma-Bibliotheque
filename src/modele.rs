@@ -690,7 +690,7 @@ mod tests {
         poser(&mut p, 1.9, -1.825, 0.0);
         poser(&mut p, 0.0, 0.0, 0.0);
         let avant = p.clone();
-        assert!(p.redimensionner_piece(3.0, 4.0, 2.7).is_err());
+        assert!(p.redimensionner_piece(2.2, 4.0, 2.7).is_err());
         assert_eq!(p.redimensionner_piece(5.0, 4.0, 2.0), Err(Refus::TropHaut));
         assert_eq!(p, avant);
     }
