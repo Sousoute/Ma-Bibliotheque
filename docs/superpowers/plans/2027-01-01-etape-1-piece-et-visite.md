@@ -22,19 +22,19 @@
 1. Pièce rétrécie sous des meubles déjà posés : refusée avec explication, rien n'est supprimé.
 2. Base illisible ou d'une version future : jamais écrasée, message clair.
 3. Meuble tourné à 90° : chevauchement et alignement calculés sur son emprise tournée.
-4. Image personnelle supprimée ou illisible : la matière reste affichée, sans plantage.
+4. Image personnelle supprimée ou illisible : la couleur de la surface reste affichée, sans plantage.
 5. Entrée en visite dans une pièce encombrée : départ sur un point libre.
 
 ## Tâches
 
-- [ ] **1. Modèle** (`src/modele.rs`) : `Projet`, `Piece`, `Surface`, `Matiere`, `Bibliotheque`, `Style` ; `Projet::placement_valide`, `Projet::redimensionner_piece`, `aligner`, `place_libre`. Tests : limites, chevauchement tourné, alignement mur et grille, rétrécissement refusé.
-- [ ] **2. Historique** (`src/historique.rs`) : `Historique::{noter, annuler, retablir}`. Tests : 150 actions, action sans effet ignorée, branche abandonnée.
-- [ ] **3. Stockage** (`src/stockage.rs`) : `Stockage::{ouvrir, charger, enregistrer, importer_image}`. Tests : aller-retour, base corrompue intacte, version future refusée.
-- [ ] **4. Meubles** (`src/meubles.rs`) : `construire(&Bibliotheque) -> Vec<Bloc>`. Tests : tout bloc reste dans l'emprise, nombre d'étagères exact, pour chaque style.
-- [ ] **5. Textures** (`src/textures.rs`) : `generer(Matiere) -> Vec<u8>`. Tests : taille, déterminisme, neuf matières distinctes.
-- [ ] **6. Scène 3D** (`src/app/scene.rs`) : pièce, meubles, éclairage déduits du modèle.
-- [ ] **7. Éditeur** (`src/app/editeur.rs`, `src/app/camera.rs`) : panneaux, vues libre et de dessus, glisser, tourner, dupliquer, supprimer, rouge si impossible.
-- [ ] **8. Visite** (`src/app/visite.rs`) : plein écran, ZQSD et flèches, souris, collisions. Test : `deplacer` glisse le long des obstacles.
-- [ ] **9. AppImage** (`empaquetage/`) : construction, lancement depuis l'AppImage, glibc vérifiée.
+- [x] **1. Modèle** (`src/modele.rs`) : `Projet`, `Piece`, `Surface`, `Matiere`, `Bibliotheque`, `Style` ; `Projet::placement_valide`, `Projet::redimensionner_piece`, `aligner`, `place_libre`. Tests : limites, chevauchement tourné, alignement mur et grille, rétrécissement refusé.
+- [x] **2. Historique** (`src/historique.rs`) : `Historique::{noter, annuler, retablir}`. Tests : 150 actions, action sans effet ignorée, branche abandonnée.
+- [x] **3. Stockage** (`src/stockage.rs`) : `Stockage::{ouvrir, charger, enregistrer, importer_image}`. Tests : aller-retour, base corrompue intacte, version future refusée.
+- [x] **4. Meubles** (`src/meubles.rs`) : `construire(&Bibliotheque) -> Vec<Bloc>`. Tests : tout bloc reste dans l'emprise, nombre d'étagères exact, pour chaque style.
+- [x] **5. Textures** (`src/textures.rs`) : `generer(Matiere) -> Vec<u8>`. Tests : taille, déterminisme, neuf matières distinctes.
+- [x] **6. Scène 3D** (`src/app/scene.rs`) : pièce, meubles, éclairage déduits du modèle.
+- [x] **7. Éditeur** (`src/app/editeur.rs`, `src/app/camera.rs`) : panneaux, vues libre et de dessus, glisser, tourner, dupliquer, supprimer, rouge si impossible.
+- [x] **8. Visite** (`src/app/visite.rs`) : plein écran, ZQSD et flèches, souris, collisions. Test : `deplacer` glisse le long des obstacles.
+- [x] **9. AppImage** (`empaquetage/`) : construction, lancement depuis l'AppImage, glibc vérifiée.
 
 Chaque tâche testable commence par son test ; les tâches 6 à 9 sont en plus contrôlées par captures d'écran et pilotage réel de la fenêtre.

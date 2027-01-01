@@ -9,7 +9,10 @@ pub struct Historique<T> {
 
 impl<T> Default for Historique<T> {
     fn default() -> Self {
-        Self { passe: Vec::new(), futur: Vec::new() }
+        Self {
+            passe: Vec::new(),
+            futur: Vec::new(),
+        }
     }
 }
 

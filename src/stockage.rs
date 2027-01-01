@@ -25,14 +25,19 @@ pub enum Erreur {
 impl fmt::Display for Erreur {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::DejaOuverte => write!(f, "L'application est déjà ouverte dans une autre fenêtre."),
+            Self::DejaOuverte => {
+                write!(f, "L'application est déjà ouverte dans une autre fenêtre.")
+            }
             Self::VersionFuture => write!(
                 f,
                 "Ces données viennent d'une version plus récente de l'application. \
                  Utilisez cette version plus récente ; rien n'a été modifié."
             ),
             Self::Illisible(d) => {
-                write!(f, "Les données enregistrées sont illisibles. Rien n'a été modifié. ({d})")
+                write!(
+                    f,
+                    "Les données enregistrées sont illisibles. Rien n'a été modifié. ({d})"
+                )
             }
             Self::Acces(d) => write!(f, "Accès impossible aux données. ({d})"),
             Self::Image(d) => write!(f, "Cette image ne peut pas être utilisée. ({d})"),
@@ -85,7 +90,10 @@ impl Stockage {
                  COMMIT;"
             ))?;
         }
-        Ok(Self { base, dossier: dossier.to_owned() })
+        Ok(Self {
+            base,
+            dossier: dossier.to_owned(),
+        })
     }
 
     /// Le projet enregistré, ou `None` au premier lancement.
@@ -124,9 +132,15 @@ pub fn importer_image(source: &Path, dossier_images: &Path) -> Result<String, Er
         .decode()
         .map_err(|e| erreur(&e))?;
     if image.width().max(image.height()) > COTE_IMAGE_MAX {
-        image = image.resize(COTE_IMAGE_MAX, COTE_IMAGE_MAX, image::imageops::FilterType::Triangle);
+        image = image.resize(
+            COTE_IMAGE_MAX,
+            COTE_IMAGE_MAX,
+            image::imageops::FilterType::Triangle,
+        );
     }
-    let instant = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let instant = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
     let nom = format!("{}.png", instant.as_nanos());
     image
         .to_rgb8()
@@ -151,7 +165,10 @@ mod tests {
             s.enregistrer(&p).unwrap();
             s.enregistrer(&p).unwrap();
         }
-        assert_eq!(Stockage::ouvrir(d.path()).unwrap().charger().unwrap(), Some(p));
+        assert_eq!(
+            Stockage::ouvrir(d.path()).unwrap().charger().unwrap(),
+            Some(p)
+        );
     }
 
     #[test]
@@ -160,7 +177,10 @@ mod tests {
         let f = d.path().join("bibliotheque.sqlite");
         let contenu = b"ceci n'est pas une base de donnees, mais un texte assez long".repeat(40);
         fs::write(&f, &contenu).unwrap();
-        assert!(matches!(Stockage::ouvrir(d.path()), Err(Erreur::Illisible(_))));
+        assert!(matches!(
+            Stockage::ouvrir(d.path()),
+            Err(Erreur::Illisible(_))
+        ));
         assert_eq!(fs::read(&f).unwrap(), contenu);
     }
 
@@ -168,7 +188,9 @@ mod tests {
     fn un_contenu_invalide_est_signale() {
         let d = tempfile::tempdir().unwrap();
         let s = Stockage::ouvrir(d.path()).unwrap();
-        s.base.execute("INSERT INTO projet VALUES (1, '{}')", []).unwrap();
+        s.base
+            .execute("INSERT INTO projet VALUES (1, '{}')", [])
+            .unwrap();
         assert!(matches!(s.charger(), Err(Erreur::Illisible(_))));
     }
 
@@ -178,14 +200,20 @@ mod tests {
         let s = Stockage::ouvrir(d.path()).unwrap();
         s.base.pragma_update(None, "user_version", 99).unwrap();
         drop(s);
-        assert!(matches!(Stockage::ouvrir(d.path()), Err(Erreur::VersionFuture)));
+        assert!(matches!(
+            Stockage::ouvrir(d.path()),
+            Err(Erreur::VersionFuture)
+        ));
     }
 
     #[test]
     fn une_seconde_fenetre_est_refusee() {
         let d = tempfile::tempdir().unwrap();
         let _s = Stockage::ouvrir(d.path()).unwrap();
-        assert!(matches!(Stockage::ouvrir(d.path()), Err(Erreur::DejaOuverte)));
+        assert!(matches!(
+            Stockage::ouvrir(d.path()),
+            Err(Erreur::DejaOuverte)
+        ));
     }
 
     #[test]
