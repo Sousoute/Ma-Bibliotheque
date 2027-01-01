@@ -1,0 +1,202 @@
+//! Enregistrement local : une base SQLite et un dossier d'images.
+
+use std::{
+    fmt, fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use rusqlite::{Connection, OptionalExtension};
+
+use crate::modele::Projet;
+
+const VERSION: i64 = 1;
+const COTE_IMAGE_MAX: u32 = 2048;
+
+#[derive(Debug)]
+pub enum Erreur {
+    DejaOuverte,
+    VersionFuture,
+    Illisible(String),
+    Acces(String),
+    Image(String),
+}
+
+impl fmt::Display for Erreur {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::DejaOuverte => write!(f, "L'application est déjà ouverte dans une autre fenêtre."),
+            Self::VersionFuture => write!(
+                f,
+                "Ces données viennent d'une version plus récente de l'application. \
+                 Utilisez cette version plus récente ; rien n'a été modifié."
+            ),
+            Self::Illisible(d) => {
+                write!(f, "Les données enregistrées sont illisibles. Rien n'a été modifié. ({d})")
+            }
+            Self::Acces(d) => write!(f, "Accès impossible aux données. ({d})"),
+            Self::Image(d) => write!(f, "Cette image ne peut pas être utilisée. ({d})"),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for Erreur {
+    fn from(e: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::*;
+        match e.sqlite_error_code() {
+            Some(DatabaseBusy | DatabaseLocked) => Self::DejaOuverte,
+            Some(DatabaseCorrupt | NotADatabase) => Self::Illisible(e.to_string()),
+            _ => Self::Acces(e.to_string()),
+        }
+    }
+}
+
+pub struct Stockage {
+    base: Connection,
+    dossier: PathBuf,
+}
+
+/// `~/.local/share/bibliotheque-3d`, ou son équivalent XDG.
+pub fn dossier_par_defaut() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::home_dir().map(|h| h.join(".local/share")))
+        .map(|p| p.join("bibliotheque-3d"))
+}
+
+impl Stockage {
+    pub fn ouvrir(dossier: &Path) -> Result<Self, Erreur> {
+        fs::create_dir_all(dossier.join("images")).map_err(|e| Erreur::Acces(e.to_string()))?;
+        let base = Connection::open(dossier.join("bibliotheque.sqlite"))?;
+        base.busy_timeout(std::time::Duration::from_millis(300))?;
+        // Le verrou exclusif empêche deux fenêtres de s'écraser l'une l'autre.
+        base.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+        base.execute_batch("BEGIN EXCLUSIVE; COMMIT;")?;
+        let version: i64 = base.pragma_query_value(None, "user_version", |l| l.get(0))?;
+        if version > VERSION {
+            return Err(Erreur::VersionFuture);
+        }
+        if version == 0 {
+            base.execute_batch(&format!(
+                "BEGIN EXCLUSIVE;
+                 CREATE TABLE projet (id INTEGER PRIMARY KEY CHECK (id = 1), contenu TEXT NOT NULL);
+                 PRAGMA user_version = {VERSION};
+                 COMMIT;"
+            ))?;
+        }
+        Ok(Self { base, dossier: dossier.to_owned() })
+    }
+
+    /// Le projet enregistré, ou `None` au premier lancement.
+    pub fn charger(&self) -> Result<Option<Projet>, Erreur> {
+        let texte: Option<String> = self
+            .base
+            .query_row("SELECT contenu FROM projet WHERE id = 1", [], |l| l.get(0))
+            .optional()?;
+        texte
+            .map(|t| serde_json::from_str(&t).map_err(|e| Erreur::Illisible(e.to_string())))
+            .transpose()
+    }
+
+    pub fn enregistrer(&self, projet: &Projet) -> Result<(), Erreur> {
+        let texte = serde_json::to_string(projet).map_err(|e| Erreur::Acces(e.to_string()))?;
+        self.base.execute(
+            "INSERT INTO projet (id, contenu) VALUES (1, ?1)
+             ON CONFLICT (id) DO UPDATE SET contenu = excluded.contenu",
+            [texte],
+        )?;
+        Ok(())
+    }
+
+    pub fn dossier_images(&self) -> PathBuf {
+        self.dossier.join("images")
+    }
+}
+
+/// Copie une image dans les données de l'application, réduite si besoin.
+/// Renvoie son nom de fichier. Peut s'exécuter hors du fil d'affichage.
+pub fn importer_image(source: &Path, dossier_images: &Path) -> Result<String, Erreur> {
+    let erreur = |e: &dyn fmt::Display| Erreur::Image(e.to_string());
+    let mut image = image::ImageReader::open(source)
+        .and_then(|l| l.with_guessed_format())
+        .map_err(|e| erreur(&e))?
+        .decode()
+        .map_err(|e| erreur(&e))?;
+    if image.width().max(image.height()) > COTE_IMAGE_MAX {
+        image = image.resize(COTE_IMAGE_MAX, COTE_IMAGE_MAX, image::imageops::FilterType::Triangle);
+    }
+    let instant = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let nom = format!("{}.png", instant.as_nanos());
+    image
+        .to_rgb8()
+        .save(dossier_images.join(&nom))
+        .map_err(|e| erreur(&e))?;
+    Ok(nom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modele::Style;
+
+    #[test]
+    fn aller_retour() {
+        let d = tempfile::tempdir().unwrap();
+        let mut p = Projet::default();
+        {
+            let s = Stockage::ouvrir(d.path()).unwrap();
+            assert!(s.charger().unwrap().is_none());
+            p.ajouter(Style::Vitrine).unwrap();
+            s.enregistrer(&p).unwrap();
+            s.enregistrer(&p).unwrap();
+        }
+        assert_eq!(Stockage::ouvrir(d.path()).unwrap().charger().unwrap(), Some(p));
+    }
+
+    #[test]
+    fn une_base_corrompue_n_est_jamais_modifiee() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("bibliotheque.sqlite");
+        let contenu = b"ceci n'est pas une base de donnees, mais un texte assez long".repeat(40);
+        fs::write(&f, &contenu).unwrap();
+        assert!(matches!(Stockage::ouvrir(d.path()), Err(Erreur::Illisible(_))));
+        assert_eq!(fs::read(&f).unwrap(), contenu);
+    }
+
+    #[test]
+    fn un_contenu_invalide_est_signale() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Stockage::ouvrir(d.path()).unwrap();
+        s.base.execute("INSERT INTO projet VALUES (1, '{}')", []).unwrap();
+        assert!(matches!(s.charger(), Err(Erreur::Illisible(_))));
+    }
+
+    #[test]
+    fn une_version_future_est_refusee() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Stockage::ouvrir(d.path()).unwrap();
+        s.base.pragma_update(None, "user_version", 99).unwrap();
+        drop(s);
+        assert!(matches!(Stockage::ouvrir(d.path()), Err(Erreur::VersionFuture)));
+    }
+
+    #[test]
+    fn une_seconde_fenetre_est_refusee() {
+        let d = tempfile::tempdir().unwrap();
+        let _s = Stockage::ouvrir(d.path()).unwrap();
+        assert!(matches!(Stockage::ouvrir(d.path()), Err(Erreur::DejaOuverte)));
+    }
+
+    #[test]
+    fn les_images_sont_verifiees_et_reduites() {
+        let d = tempfile::tempdir().unwrap();
+        let faux = d.path().join("faux.png");
+        fs::write(&faux, b"pas une image").unwrap();
+        assert!(importer_image(&faux, d.path()).is_err());
+        let grande = d.path().join("grande.png");
+        image::RgbImage::new(3000, 10).save(&grande).unwrap();
+        let nom = importer_image(&grande, d.path()).unwrap();
+        assert_eq!(image::image_dimensions(d.path().join(nom)).unwrap().0, 2048);
+    }
+}

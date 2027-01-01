@@ -1,0 +1,33 @@
+[package]
+name = "bibliotheque-3d"
+version = "0.1.0"
+edition = "2024"
+description = "Construire, remplir et montrer sa bibliothèque en 3D"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "default_app", "std", "multi_threaded", "bevy_winit", "x11", "wayland",
+    "3d_api", "bevy_render", "bevy_core_pipeline", "bevy_anti_alias",
+    "bevy_pbr", "bevy_post_process", "bevy_gizmos_render",
+] }
+bevy_egui = { version = "0.43.2", default-features = false, features = ["render", "default_fonts"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 4
