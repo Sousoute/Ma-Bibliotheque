@@ -61,7 +61,9 @@ fn demarrer() -> Result<(), String> {
                     (paquet « mesa-vulkan-drivers » sur Ubuntu et Debian)."
             .into());
     }
-    app::lancer(stockage, projet.unwrap_or_default());
+    // « Ma_Bibliotheque.AppImage livre.pdf » importe le fichier au lancement.
+    let a_importer = std::env::args_os().skip(1).map(Into::into).collect();
+    app::lancer(stockage, projet.unwrap_or_default(), a_importer);
     Ok(())
 }
 

@@ -15,7 +15,11 @@ use crate::{
 
 /// 1 : pièce et meubles. 2 : livres ; les données de la version 1 se lisent
 /// telles quelles, mais l'application 0.1 perdrait les livres en les ouvrant.
-const VERSION: i64 = 2;
+/// 3 : fichiers rattachés, et état précédant une restauration.
+/// 4 : décor et éclairage.
+const VERSION: i64 = 4;
+const PRECEDENT: &str =
+    "CREATE TABLE precedent (id INTEGER PRIMARY KEY CHECK (id = 1), contenu TEXT NOT NULL);";
 const COTE_IMAGE_MAX: u32 = 2048;
 
 #[derive(Debug)]
@@ -91,11 +95,18 @@ impl Stockage {
             base.execute_batch(&format!(
                 "BEGIN EXCLUSIVE;
                  CREATE TABLE projet (id INTEGER PRIMARY KEY CHECK (id = 1), contenu TEXT NOT NULL);
+                 {PRECEDENT}
                  PRAGMA user_version = {VERSION};
                  COMMIT;"
             ))?;
         } else if version < VERSION {
-            base.pragma_update(None, "user_version", VERSION)?;
+            let precedent = if version < 3 { PRECEDENT } else { "" };
+            base.execute_batch(&format!(
+                "BEGIN EXCLUSIVE;
+                 {precedent}
+                 PRAGMA user_version = {VERSION};
+                 COMMIT;"
+            ))?;
         }
         fs::create_dir_all(dossier.join("couvertures"))
             .map_err(|e| Erreur::Acces(e.to_string()))?;
@@ -126,8 +137,52 @@ impl Stockage {
         Ok(())
     }
 
+    /// Garde l'état courant avant une restauration, même après fermeture.
+    pub fn garder_precedent(&self, projet: &Projet) -> Result<(), Erreur> {
+        let texte = serde_json::to_string(projet).map_err(|e| Erreur::Acces(e.to_string()))?;
+        self.base.execute(
+            "INSERT INTO precedent (id, contenu) VALUES (1, ?1)
+             ON CONFLICT (id) DO UPDATE SET contenu = excluded.contenu",
+            [texte],
+        )?;
+        Ok(())
+    }
+
+    pub fn precedent(&self) -> Option<Projet> {
+        let texte: String = self
+            .base
+            .query_row("SELECT contenu FROM precedent WHERE id = 1", [], |l| {
+                l.get(0)
+            })
+            .ok()?;
+        serde_json::from_str(&texte).ok()
+    }
+
+    pub fn dossier(&self) -> &Path {
+        &self.dossier
+    }
+
+    /// Les réglages propres à cet ordinateur, hors de la bibliothèque.
+    pub fn qualite_legere(&self) -> bool {
+        self.dossier.join("qualite-legere").exists()
+    }
+
+    pub fn regler_qualite(&self, legere: bool) -> Result<(), Erreur> {
+        let marque = self.dossier.join("qualite-legere");
+        match legere {
+            true => fs::write(marque, ""),
+            false if marque.exists() => fs::remove_file(marque),
+            false => Ok(()),
+        }
+        .map_err(|e| Erreur::Acces(e.to_string()))
+    }
+
     pub fn dossier_couvertures(&self) -> PathBuf {
         self.dossier.join("couvertures")
+    }
+
+    pub fn dossier_modeles(&self) -> PathBuf {
+        self.dossier.join("modeles")
     }
 
     pub fn dossier_images(&self) -> PathBuf {
@@ -230,7 +285,11 @@ mod tests {
             .base
             .pragma_query_value(None, "user_version", |l| l.get(0))
             .unwrap();
-        assert_eq!(v, 2);
+        assert_eq!(v, VERSION);
+        assert!(s.precedent().is_none());
+        s.garder_precedent(&Projet::default()).unwrap();
+        s.garder_precedent(&Projet::default()).unwrap();
+        assert_eq!(s.precedent(), Some(Projet::default()));
     }
 
     #[test]

@@ -9,8 +9,8 @@ use bevy_egui::{
 };
 use bibliotheque_3d::{
     modele::{
-        Bibliotheque, COTE_MAX, COTE_MIN, Finition, HAUTEUR_MAX, HAUTEUR_MIN, Matiere, Mur, Style,
-        Surface,
+        Ambiance, Bibliotheque, COTE_MAX, COTE_MIN, Finition, HAUTEUR_MAX, HAUTEUR_MIN, Matiere,
+        Mur, Style, Surface,
     },
     stockage::{couleur_image, importer_image},
 };
@@ -18,6 +18,7 @@ use bibliotheque_3d::{
 use super::{
     camera::Vue,
     etat::{Cible, Destination, Etat, Mode, Onglet},
+    panneau_decor, panneau_donnees,
     panneau_livres::{self, PanneauLivres},
     visite::{RAYON, Visite},
 };
@@ -31,6 +32,7 @@ pub struct Interface {
     vue_selection: Option<u32>,
     prete: bool,
     livres: PanneauLivres,
+    recherche_import: String,
 }
 
 pub fn installer(mut commandes: Commands) {
@@ -39,6 +41,7 @@ pub fn installer(mut commandes: Commands) {
         vue_selection: None,
         prete: false,
         livres: default(),
+        recherche_import: String::new(),
     });
 }
 
@@ -71,7 +74,7 @@ pub fn titre(ui: &mut egui::Ui, texte: &str) {
     ui.label(RichText::new(texte).strong().color(ACCENT));
 }
 
-fn reglage(
+pub fn reglage(
     ui: &mut egui::Ui,
     nom: &str,
     valeur: &mut f32,
@@ -124,8 +127,12 @@ pub fn afficher(
     // Choisir un meuble dans la pièce ouvre ses réglages.
     if etat.selection != interface.vue_selection {
         interface.vue_selection = etat.selection;
-        if etat.selection.is_some() {
-            etat.onglet = Onglet::Meubles;
+        if let Some(id) = etat.selection {
+            etat.onglet = if etat.projet.decor(id).is_some() {
+                Onglet::Decor
+            } else {
+                Onglet::Meubles
+            };
         }
     }
 
@@ -182,9 +189,13 @@ pub fn afficher(
         .show(&mut racine, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().button_padding.x = 7.0;
                 ui.selectable_value(&mut etat.onglet, Onglet::Piece, "Pièce");
-                ui.selectable_value(&mut etat.onglet, Onglet::Meubles, "Bibliothèques");
+                ui.selectable_value(&mut etat.onglet, Onglet::Meubles, "Meubles");
+                ui.selectable_value(&mut etat.onglet, Onglet::Decor, "Décor");
                 ui.selectable_value(&mut etat.onglet, Onglet::Livres, "Livres");
+                ui.selectable_value(&mut etat.onglet, Onglet::Donnees, "Données");
             });
             ui.separator();
             if etat.onglet == Onglet::Livres {
@@ -196,6 +207,8 @@ pub fn afficher(
                 .auto_shrink(false)
                 .show(ui, |ui| match etat.onglet {
                     Onglet::Piece => piece(ui, etat, &mut interface.cible),
+                    Onglet::Decor => panneau_decor::decor(ui, etat),
+                    Onglet::Donnees => panneau_donnees::donnees(ui, etat, &mut vue),
                     _ => meubles(ui, etat),
                 });
         });
@@ -227,6 +240,8 @@ pub fn afficher(
         egui::pos2(droite, ecran.bottom()),
     );
     vue.zone = Rect::new(libre.min.x, libre.min.y, libre.max.x, libre.max.y);
+
+    panneau_donnees::dialogues(&ctx, etat, &mut vue, &mut interface.recherche_import);
 
     if let Some(erreur) = &etat.erreur_enregistrement {
         bandeau(
@@ -275,6 +290,18 @@ fn piece(ui: &mut egui::Ui, etat: &mut Etat, cible: &mut Cible) {
     change |= reglage(ui, "Hauteur", &mut h, (HAUTEUR_MIN, HAUTEUR_MAX), 0.1, " m");
     if change && etat.projet.redimensionner_piece(l, d, h).is_err() {
         etat.dire("La pièce ne peut pas être plus petite : un meuble n'y tiendrait plus.");
+    }
+
+    titre(ui, "Lumière");
+    let p = &mut etat.projet.piece;
+    ui.horizontal(|ui| {
+        for a in Ambiance::TOUTES {
+            ui.selectable_value(&mut p.ambiance, a, a.nom());
+        }
+    });
+    let mut force = p.eclairage * 100.0;
+    if reglage(ui, "Lampes", &mut force, (0.0, 200.0), 5.0, " %") {
+        p.eclairage = force / 100.0;
     }
 
     titre(ui, "Surface à décorer");
@@ -331,6 +358,19 @@ fn piece(ui: &mut egui::Ui, etat: &mut Etat, cible: &mut Cible) {
             etat.projet.piece.murs = [s.clone(), s.clone(), s.clone(), s];
         }
     }
+
+    let mut legere = etat.legere;
+    titre(ui, "Affichage");
+    ui.checkbox(&mut legere, "Allégé, si l'image saccade")
+        .on_hover_text("Sans ombres ni lissage. Ce choix ne vaut que pour cet ordinateur.");
+    if legere != etat.legere {
+        etat.legere = legere;
+        if let Ok(stockage) = etat.stockage.get_mut()
+            && let Err(e) = stockage.regler_qualite(legere)
+        {
+            etat.dire(e.to_string());
+        }
+    }
 }
 
 pub fn couleur(ui: &mut egui::Ui, c: &mut [u8; 3]) {
@@ -344,7 +384,7 @@ pub fn couleur(ui: &mut egui::Ui, c: &mut [u8; 3]) {
 /// La fenêtre de choix et la copie se font à part, sans figer l'application.
 pub fn choisir_image(etat: &mut Etat, destination: Destination) {
     let Ok(dossier) = etat.stockage.get_mut().map(|s| match destination {
-        Destination::Surface(_) => s.dossier_images(),
+        Destination::Surface(_) | Destination::Decor(_) => s.dossier_images(),
         Destination::Couverture(_) => s.dossier_couvertures(),
     }) else {
         return;

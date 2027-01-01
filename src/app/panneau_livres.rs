@@ -13,6 +13,7 @@ use super::{
     etat::{Destination, EnMain, Etat},
     livres::aller_au_livre,
     panneaux::{ACCENT, ALERTE, choisir_image, couleur, titre},
+    taches,
     visite::Visite,
     webcam::Webcam,
 };
@@ -83,6 +84,14 @@ pub fn liste(ui: &mut egui::Ui, etat: &mut Etat, vue: &mut Vue, panneau: &mut Pa
         }
         if ui.button("Sans code-barres").clicked() {
             etat.livre = Some(etat.projet.ajouter_livre(Livre::new(None)));
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui.button("Importer des PDF ou EPUB…").clicked() {
+            taches::choisir_fichiers(etat, None);
+        }
+        if etat.taches.importe() {
+            ui.spinner();
         }
     });
     if let Some(webcam) = &etat.webcam {
@@ -395,6 +404,29 @@ pub fn fiche(ui: &mut egui::Ui, etat: &mut Etat, id: u32, panneau: &mut PanneauL
                 .desired_width(f32::INFINITY),
         )
         .has_focus();
+    titre(ui, "PDF et EPUB");
+    let mut detache = None;
+    for (i, f) in l.fichiers.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let format = f.format().map_or("le fichier", |f| f.nom());
+            if ui
+                .button(format!("Ouvrir ({format})"))
+                .on_hover_text(f.nom())
+                .clicked()
+            {
+                taches::ouvrir(etat, f);
+            }
+            if ui.button("Détacher").clicked() {
+                detache = Some(i);
+            }
+        });
+    }
+    if let Some(i) = detache {
+        l.fichiers.remove(i);
+    }
+    if ui.button("Ajouter un fichier…").clicked() {
+        taches::choisir_fichiers(etat, Some(id));
+    }
     etat.saisie = saisie;
     if l != *avant
         && let Some(place) = etat.projet.livre_mut(id)

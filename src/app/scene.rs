@@ -15,7 +15,8 @@ use bibliotheque_3d::{
 };
 
 use super::{
-    etat::{Cible, Etat},
+    decor::{Lumineux, Sorte, Source},
+    etat::{Cible, Element, Etat},
     habillage::{Habillage, Motif},
 };
 
@@ -33,6 +34,8 @@ pub struct Meuble {
 
 #[derive(Component)]
 pub struct Corps;
+
+const ECLAT: LinearRgba = LinearRgba::rgb(900.0, 780.0, 600.0);
 
 /// Matériaux communs à tous les meubles.
 #[derive(Resource)]
@@ -133,7 +136,7 @@ pub fn installer(
         }),
         ampoule: matieres.add(StandardMaterial {
             base_color: Color::WHITE,
-            emissive: LinearRgba::rgb(900.0, 780.0, 600.0),
+            emissive: ECLAT,
             ..default()
         }),
         globe: formes.add(Sphere::new(0.09).mesh().uv(24, 16)),
@@ -171,6 +174,7 @@ fn habiller(s: &Surface) -> Habillage {
         couleur: s.couleur,
         taille: taille * s.echelle,
         rugosite: 0.85,
+        cadre: None,
         refuse: false,
     }
 }
@@ -218,12 +222,14 @@ pub fn piece(
         let z = ((i / nx) as f32 + 0.5) / nz as f32 - 0.5;
         commandes.spawn((
             Lampe,
+            Source {
+                force: 60_000.0 + 11_000.0 * surface,
+                sorte: Sorte::Plafond(i as usize),
+            },
             PointLight {
                 color: Color::srgb(1.0, 0.9, 0.76),
-                intensity: 60_000.0 + 11_000.0 * surface,
                 range: 25.0,
                 radius: 0.09,
-                shadow_maps_enabled: i < 2,
                 ..default()
             },
             // Plus bas sous un haut plafond, sans gêner sous un plafond bas.
@@ -238,6 +244,7 @@ pub fn piece(
             children![(
                 Mesh3d(communs.globe.clone()),
                 MeshMaterial3d(communs.ampoule.clone()),
+                Lumineux(ECLAT),
                 NotShadowCaster,
                 NotShadowReceiver,
             )],
@@ -259,6 +266,7 @@ fn finition(b: &Bibliotheque, refuse: bool) -> Habillage {
             Finition::Laque => 0.3,
             Finition::Metal => 0.42,
         },
+        cadre: None,
         refuse,
     }
 }
@@ -284,8 +292,10 @@ pub fn meubles(
         .iter()
         .map(|b| (b.id, (b, false)))
         .collect();
-    if let Some(g) = etat.glissement.as_ref().filter(|g| g.commence) {
-        voulus.insert(g.candidat.id, (&g.candidat, !g.valide));
+    if let Some(g) = etat.glissement.as_ref().filter(|g| g.commence)
+        && let Element::Meuble(b) = &g.candidat
+    {
+        voulus.insert(b.id, (b, !g.valide));
     }
     for (e, mut meuble, mut transform, enfants) in &mut vus {
         match voulus.get(&meuble.vu.id) {

@@ -12,6 +12,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use bibliotheque_3d::{
+    decors,
     modele::{Couleur, Matiere},
     textures,
 };
@@ -26,6 +27,9 @@ pub enum Motif {
     Surface(Matiere, Couleur),
     Bois(Couleur),
     Image(String),
+    Planisphere,
+    /// Vu par une fenêtre, de jour ou de nuit.
+    Paysage(bool),
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -34,6 +38,8 @@ pub struct Habillage {
     pub couleur: Couleur,
     /// Mètres couverts par une répétition du motif.
     pub taille: f32,
+    /// Hauteur sur largeur du cadre à remplir, une seule fois, par l'image.
+    pub cadre: Option<f32>,
     pub rugosite: f32,
     pub refuse: bool,
 }
@@ -60,6 +66,14 @@ fn calculer(motif: &Motif, images: &Path) -> Option<Pixels> {
     let (octets, largeur, hauteur) = match motif {
         Motif::Surface(m, c) => (textures::generer(*m, *c), cote, cote),
         Motif::Bois(c) => (textures::veinage(*c), cote, cote),
+        Motif::Planisphere => {
+            let (l, h) = decors::COTE_TERRE;
+            (decors::planisphere(), l as u32, h as u32)
+        }
+        Motif::Paysage(jour) => {
+            let cote = decors::COTE_PAYSAGE as u32;
+            (decors::paysage(*jour), cote, cote)
+        }
         Motif::Image(nom) => {
             let image = image::open(images.join(nom)).ok()?.to_rgba8();
             let (l, h) = image.dimensions();
@@ -157,12 +171,22 @@ pub fn appliquer(
                 (Some(_), false) => Color::WHITE,
                 (None, false) => Color::srgb_u8(r, v, b),
             };
-            if let Some((_, proportion)) = texture {
-                m.uv_transform = Affine2::from_scale(Vec2::new(
-                    1.0 / habillage.taille,
-                    1.0 / (habillage.taille * proportion),
-                ));
-            }
+            m.uv_transform = match (&texture, &habillage.motif) {
+                (_, Some(Motif::Planisphere | Motif::Paysage(_))) => Affine2::IDENTITY,
+                (Some((_, proportion)), _) => match habillage.cadre {
+                    // L'image remplit le cadre ; ce qui dépasse est coupé.
+                    Some(cadre) => {
+                        let k =
+                            Vec2::new((proportion / cadre).min(1.0), (cadre / proportion).min(1.0));
+                        Affine2::from_scale_angle_translation(k, 0.0, (1.0 - k) / 2.0)
+                    }
+                    None => Affine2::from_scale(Vec2::new(
+                        1.0 / habillage.taille,
+                        1.0 / (habillage.taille * proportion),
+                    )),
+                },
+                _ => m.uv_transform,
+            };
             m.perceptual_roughness = habillage.rugosite;
             m.base_color_texture = texture.map(|t| t.0);
         }

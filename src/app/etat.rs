@@ -1,20 +1,24 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
 use bevy::prelude::*;
 use bibliotheque_3d::{
+    decors::Decor,
     historique::Historique,
     isbn,
     livres::{Critere, Livre},
     modele::{Bibliotheque, Couleur, Projet, Surface},
+    notices::Notice,
+    sauvegarde::Restauration,
     stockage::Stockage,
 };
 
 use super::{
     recherches::{Reception, Recherches},
+    taches::{Import, Taches},
     webcam::Webcam,
 };
 
@@ -30,7 +34,9 @@ pub enum Onglet {
     #[default]
     Piece,
     Meubles,
+    Decor,
     Livres,
+    Donnees,
 }
 
 /// Une des six surfaces de la pièce.
@@ -68,14 +74,40 @@ impl Cible {
     }
 }
 
-/// Meuble en cours de déplacement : il ne rejoint le projet qu'une fois posé.
+/// Ce que l'on peut choisir et déplacer dans la pièce.
+#[derive(Clone)]
+pub enum Element {
+    Meuble(Bibliotheque),
+    Decor(Decor),
+}
+
+impl Element {
+    pub fn id(&self) -> u32 {
+        match self {
+            Self::Meuble(b) => b.id,
+            Self::Decor(d) => d.id,
+        }
+    }
+
+    /// Bas du volume, et boîte dont la hauteur est le sommet.
+    pub fn volume(&self) -> (f32, Bibliotheque) {
+        match self {
+            Self::Meuble(b) => (0.0, b.clone()),
+            Self::Decor(d) => (d.y, d.boite()),
+        }
+    }
+}
+
+/// Objet en cours de déplacement : il ne rejoint le projet qu'une fois posé.
 pub struct Glissement {
-    pub depart: Bibliotheque,
-    pub candidat: Bibliotheque,
+    pub depart: Element,
+    pub candidat: Element,
     pub valide: bool,
-    /// Plan horizontal suivi par la souris, et écart au centre du meuble.
+    /// Plan horizontal suivi par la souris, et écart au centre de l'objet.
     pub hauteur: f32,
     pub decalage: Vec2,
+    /// Le long d'un mur : écart au bas de l'objet, de côté et en hauteur.
+    pub decalage_mur: Option<Vec2>,
     pub curseur: Vec2,
     pub commence: bool,
 }
@@ -95,6 +127,7 @@ pub struct EnMain {
 pub enum Destination {
     Surface(Cible),
     Couverture(u32),
+    Decor(u32),
 }
 
 /// Nom du fichier copié et couleur dominante.
@@ -118,6 +151,8 @@ pub struct Etat {
     pub selection: Option<u32>,
     pub glissement: Option<Glissement>,
     pub aimant: bool,
+    /// Affichage allégé, pour un ordinateur modeste.
+    pub legere: bool,
     pub message: Option<Message>,
     pub onglet: Onglet,
     pub livre: Option<u32>,
@@ -129,6 +164,13 @@ pub struct Etat {
     pub doublon: Option<String>,
     pub recherches: Recherches,
     pub webcam: Option<Webcam>,
+    pub taches: Taches,
+    /// Fichiers importés, en attente d'un livre.
+    pub imports: VecDeque<Import>,
+    /// Sauvegarde vérifiée, en attente de confirmation.
+    pub restauration: Option<Restauration>,
+    /// Un état d'avant restauration est conservé.
+    pub precedent: bool,
     pub envoi_image: mpsc::Sender<ImageChoisie>,
     pub images: Mutex<mpsc::Receiver<ImageChoisie>>,
 }
@@ -137,6 +179,8 @@ impl Etat {
     pub fn new(stockage: Stockage, projet: Projet) -> Self {
         let (envoi_image, images) = mpsc::channel();
         Self {
+            precedent: stockage.precedent().is_some(),
+            legere: stockage.qualite_legere(),
             recherches: Recherches::new(stockage.dossier_couvertures()),
             reference: projet.clone(),
             enregistre: projet.clone(),
@@ -155,6 +199,9 @@ impl Etat {
             saisie: false,
             doublon: None,
             webcam: None,
+            taches: default(),
+            imports: default(),
+            restauration: None,
             envoi_image,
             images: Mutex::new(images),
         }
@@ -162,6 +209,14 @@ impl Etat {
 
     pub fn dire(&mut self, message: impl Into<String>) {
         self.annoncer(message.into(), true);
+    }
+
+    /// Pour un message long, ou affiché pendant une autre action.
+    pub fn dire_longtemps(&mut self, message: impl Into<String>) {
+        self.dire(message);
+        if let Some(m) = &mut self.message {
+            m.fin += Duration::from_secs(10);
+        }
     }
 
     pub fn informer(&mut self, message: impl Into<String>) {
@@ -211,9 +266,7 @@ impl Etat {
         if let Some(etat) = etat {
             self.reference = etat.clone();
             self.projet = etat;
-            self.selection = self
-                .selection
-                .filter(|id| self.projet.bibliotheque(*id).is_some());
+            self.selection = self.selection.filter(|id| self.projet.element_existe(*id));
             self.livre = self.livre.filter(|id| self.projet.livre(*id).is_some());
             self.en_main = None;
             self.enregistrer();
@@ -276,6 +329,68 @@ impl Etat {
         }
     }
 
+    /// Une fenêtre attend une réponse : la pièce ne réagit plus.
+    pub fn dialogue(&self) -> bool {
+        self.restauration.is_some() || !self.imports.is_empty()
+    }
+
+    /// Rattache un fichier au livre choisi, ou à un nouveau livre. Les
+    /// informations du fichier ne remplissent que les champs vides.
+    pub fn rattacher(&mut self, import: Import) {
+        let id = match import.livre.filter(|id| self.projet.livre(*id).is_some()) {
+            Some(id) => id,
+            None => {
+                let isbn = import.infos.isbn.clone();
+                if let Some(isbn) = &isbn {
+                    self.recherches.demander(isbn);
+                }
+                self.projet.ajouter_livre(Livre::new(isbn))
+            }
+        };
+        let Some(l) = self.projet.livre_mut(id) else {
+            return;
+        };
+        let i = import.infos;
+        Notice {
+            titre: i.titre,
+            auteur: i.auteur,
+            editeur: i.editeur,
+            annee: i.annee,
+            pages: i.pages,
+            ..Default::default()
+        }
+        .remplir(l);
+        if let (None, Some((nom, couleur))) = (&l.couverture, import.couverture) {
+            l.couverture = Some(nom);
+            l.couleur = couleur.unwrap_or(l.couleur);
+        }
+        if !l.fichiers.contains(&import.fichier) {
+            l.fichiers.push(import.fichier);
+        }
+        let titre = l.titre_affiche();
+        self.livre = Some(id);
+        self.informer(format!("{} rattaché à « {titre} ».", import.format.nom()));
+    }
+
+    /// Remplace tout le projet ; l'état courant est gardé à part.
+    pub fn remplacer_projet(&mut self, projet: Projet) {
+        self.valider();
+        let garde = self
+            .stockage
+            .get_mut()
+            .is_ok_and(|s| s.garder_precedent(&self.projet).is_ok());
+        if !garde {
+            self.dire("L'état actuel n'a pas pu être mis de côté : rien n'a été remplacé.");
+            return;
+        }
+        self.precedent = true;
+        self.projet = projet;
+        (self.selection, self.livre, self.en_main, self.glissement) = (None, None, None, None);
+        self.doublon = None;
+        self.valider();
+        self.informer("Bibliothèque restaurée.");
+    }
+
     /// Intègre une fiche reçue, y compris dans les états annulables : annuler
     /// une autre action ne doit pas la faire disparaître.
     pub fn recevoir(&mut self, r: &Reception) {
@@ -309,6 +424,16 @@ impl Etat {
     }
 
     pub fn tourner_selection(&mut self, degres: f32) {
+        if let Some(mut d) = self.selection.and_then(|id| self.projet.decor(id)).cloned() {
+            if d.objet.accroche() {
+                return;
+            }
+            d.angle = (d.angle + degres).rem_euclid(360.0);
+            if let Err(refus) = self.projet.ajuster_decor(d) {
+                self.dire(refus.message());
+            }
+            return;
+        }
         let Some(mut b) = self
             .selection
             .and_then(|id| self.projet.bibliotheque(id))
@@ -340,7 +465,6 @@ impl Etat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bibliotheque_3d::notices::Notice;
 
     #[test]
     fn annuler_ne_perd_pas_une_fiche_recue_entre_temps() {
@@ -383,5 +507,23 @@ mod tests {
         assert_eq!(e.projet.livres.len(), 2);
         assert_eq!(e.projet.livres[1].titre, "L'Étranger");
         assert_ne!(e.projet.livres[0].id, e.projet.livres[1].id);
+    }
+
+    #[test]
+    fn restaurer_s_annule_et_survit_a_la_fermeture() {
+        let d = tempfile::tempdir().unwrap();
+        let mut e = Etat::new(Stockage::ouvrir(d.path()).unwrap(), Projet::default());
+        e.projet.ajouter_livre(Livre::new(None));
+        let avant = e.projet.clone();
+        e.remplacer_projet(Projet::default());
+        assert!(e.projet.livres.is_empty());
+        e.annuler();
+        assert_eq!(e.projet, avant);
+        e.retablir();
+        drop(e);
+        let s = Stockage::ouvrir(d.path()).unwrap();
+        assert_eq!(s.precedent(), Some(avant));
+        let p = s.charger().unwrap().unwrap();
+        assert!(p.livres.is_empty() && Etat::new(s, p).precedent);
     }
 }

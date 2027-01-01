@@ -19,7 +19,7 @@ use bibliotheque_3d::{
 use super::{
     camera::{CameraPiece, Vue, rayon},
     editeur::toucher,
-    etat::{EnMain, Etat, Onglet},
+    etat::{Element, EnMain, Etat, Glissement, Onglet},
     habillage::{Pixels, en_image},
     scene::{Formes, meme_forme, place},
 };
@@ -57,7 +57,7 @@ fn meubles_vises<'a>(p: &'a Projet, r: &Ray3d) -> Vec<(f32, &'a Bibliotheque)> {
     let mut v: Vec<_> = p
         .bibliotheques
         .iter()
-        .filter_map(|b| toucher(b, r).map(|d| (d, b)))
+        .filter_map(|b| toucher(&(0.0, b.clone()), r).map(|d| (d, b)))
         .collect();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     v
@@ -117,7 +117,7 @@ pub fn souris(
     boutons: Res<ButtonInput<MouseButton>>,
     egui: Res<EguiWantsInput>,
 ) {
-    if etat.onglet != Onglet::Livres {
+    if etat.onglet != Onglet::Livres || etat.dialogue() {
         return;
     }
     let etat = &mut *etat;
@@ -349,7 +349,10 @@ pub fn dessiner(
     // Le meuble tiré emmène ses livres.
     for (_, etagere, mut transform) in &mut etageres {
         let b = match glissement {
-            Some(g) if g.candidat.id == etagere.cle.0 => Some(&g.candidat),
+            Some(Glissement {
+                candidat: Element::Meuble(b),
+                ..
+            }) if b.id == etagere.cle.0 => Some(b),
             _ => p.bibliotheque(etagere.cle.0),
         };
         if let Some(b) = b {

@@ -2,16 +2,20 @@
 
 use bevy::{input::keyboard::Key, prelude::*, window::PrimaryWindow};
 use bevy_egui::input::EguiWantsInput;
-use bibliotheque_3d::modele::Bibliotheque;
+use bibliotheque_3d::{
+    decors::Decor,
+    modele::{Bibliotheque, Mur, Piece, Projet},
+};
 
 use super::{
     camera::{CameraPiece, Vue, rayon},
-    etat::{Destination, Etat, Glissement, Onglet},
+    decor::de_dos,
+    etat::{Destination, Element, Etat, Glissement, Onglet},
     livres::traverser,
 };
 
-/// Distance à laquelle un rayon touche un meuble.
-pub fn toucher(b: &Bibliotheque, r: &Ray3d) -> Option<f32> {
+/// Distance à laquelle un rayon touche un volume.
+pub fn toucher((bas, b): &(f32, Bibliotheque), r: &Ray3d) -> Option<f32> {
     let bout = r.origin + *r.direction;
     let (ox, oz) = b.vers_local(r.origin.x, r.origin.z);
     let (bx, bz) = b.vers_local(bout.x, bout.z);
@@ -19,7 +23,7 @@ pub fn toucher(b: &Bibliotheque, r: &Ray3d) -> Option<f32> {
     traverser(
         Vec3::new(ox, r.origin.y, oz),
         Vec3::new(bx - ox, r.direction.y, bz - oz),
-        [-l, 0.0, -p],
+        [-l, *bas, -p],
         [l, b.hauteur, p],
     )
 }
@@ -33,7 +37,7 @@ pub fn souris(
     egui: Res<EguiWantsInput>,
 ) {
     let etat = &mut *etat;
-    if etat.onglet == Onglet::Livres {
+    if etat.onglet == Onglet::Livres || etat.dialogue() {
         return;
     }
     let visee = rayon(&fenetre, camera.0, camera.1);
@@ -43,21 +47,34 @@ pub fn souris(
         && vue.zone.contains(curseur)
         && !egui.is_popup_open()
     {
-        let touche = etat
-            .projet
-            .bibliotheques
-            .iter()
-            .filter_map(|b| toucher(b, &r).map(|d| (d, b)))
+        let oeil = camera.1.translation();
+        let touche = elements(&etat.projet)
+            .filter(|e| match e {
+                Element::Decor(d) => vue.dessus || !de_dos(d, oeil),
+                Element::Meuble(_) => true,
+            })
+            .filter_map(|e| toucher(&e.volume(), &r).map(|d| (d, e)))
             .min_by(|a, b| a.0.total_cmp(&b.0));
-        etat.selection = touche.map(|(_, b)| b.id);
-        etat.glissement = touche.map(|(d, b)| {
+        etat.selection = touche.as_ref().map(|(_, e)| e.id());
+        let piece = &etat.projet.piece;
+        etat.glissement = touche.map(|(d, e)| {
             let point = r.get_point(d);
+            let (bas, b) = e.volume();
+            let accroche = matches!(&e, Element::Decor(d) if d.objet.accroche());
+            let decalage_mur = sur_un_mur(piece, &r).filter(|_| accroche).map(|(p, _)| {
+                let cote = Quat::from_rotation_y(b.angle.to_radians()) * Vec3::X;
+                Vec2::new(
+                    (Vec3::new(b.x, 0.0, b.z) - p.with_y(0.0)).dot(cote),
+                    bas - p.y,
+                )
+            });
             Glissement {
-                depart: b.clone(),
-                candidat: b.clone(),
+                depart: e.clone(),
+                candidat: e,
                 valide: true,
                 hauteur: point.y,
                 decalage: Vec2::new(b.x - point.x, b.z - point.z),
+                decalage_mur,
                 curseur,
                 commence: false,
             }
@@ -70,28 +87,78 @@ pub fn souris(
     if boutons.pressed(MouseButton::Left) {
         let Some((curseur, r)) = visee else { return };
         g.commence |= curseur.distance(g.curseur) > 4.0;
-        let plan = Vec3::Y * g.hauteur;
-        if g.commence
-            && let Some(point) = r.plane_intersection_point(plan, InfinitePlane3d::new(Vec3::Y))
-            && point.xz().length() < 60.0
-        {
-            let mut b = Bibliotheque {
-                x: point.x + g.decalage.x,
-                z: point.z + g.decalage.y,
-                ..g.depart.clone()
-            };
-            if etat.aimant {
-                b = etat.projet.aligner(b);
-            }
-            g.valide = etat.projet.placement_valide(&b).is_ok();
-            g.candidat = b;
+        if !g.commence {
+            return;
         }
+        let mut candidat = g.depart.clone();
+        if let (Element::Decor(d), Some(ecart), Some((p, angle))) = (
+            &mut candidat,
+            g.decalage_mur,
+            sur_un_mur(&etat.projet.piece, &r),
+        ) {
+            let cote = Quat::from_rotation_y(angle.to_radians()) * Vec3::X;
+            let p = p + cote * ecart.x;
+            (d.x, d.y, d.z) = (p.x, p.y + ecart.y, p.z);
+        } else {
+            let plan = Vec3::Y * g.hauteur;
+            let Some(p) = r
+                .plane_intersection_point(plan, InfinitePlane3d::new(Vec3::Y))
+                .filter(|p| p.xz().length() < 60.0)
+            else {
+                return;
+            };
+            let (x, z) = (p.x + g.decalage.x, p.z + g.decalage.y);
+            match &mut candidat {
+                Element::Meuble(b) => (b.x, b.z) = (x, z),
+                Element::Decor(d) => (d.x, d.z) = (x, z),
+            }
+        }
+        (g.candidat, g.valide) = match candidat {
+            Element::Meuble(mut b) => {
+                if etat.aimant {
+                    b = etat.projet.aligner(b);
+                }
+                let valide = etat.projet.placement_valide(&b).is_ok();
+                (Element::Meuble(b), valide)
+            }
+            Element::Decor(d) => {
+                let d = etat.projet.aligner_decor(d, etat.aimant);
+                let valide = etat.projet.decor_valide(&d).is_ok();
+                (Element::Decor(d), valide)
+            }
+        };
     } else if let Some(g) = etat.glissement.take()
         && g.commence
-        && let Err(refus) = etat.projet.remplacer(g.candidat)
     {
-        etat.dire(refus.message());
+        let pose = match g.candidat {
+            Element::Meuble(b) => etat.projet.remplacer(b),
+            Element::Decor(d) => etat.projet.remplacer_decor(d),
+        };
+        if let Err(refus) = pose {
+            etat.dire(refus.message());
+        }
     }
+}
+
+fn elements(p: &Projet) -> impl Iterator<Item = Element> {
+    let meubles = p.bibliotheques.iter().cloned().map(Element::Meuble);
+    meubles.chain(p.decors.iter().cloned().map(Element::Decor))
+}
+
+/// Point visé sur un mur vu de l'intérieur, et angle de ce mur.
+fn sur_un_mur(p: &Piece, r: &Ray3d) -> Option<(Vec3, f32)> {
+    let demi = Vec3::new(p.largeur / 2.0, 0.0, p.profondeur / 2.0);
+    Mur::TOUS.into_iter().find_map(|mur| {
+        let avant = Quat::from_rotation_y(mur.angle().to_radians()) * Vec3::Z;
+        if r.direction.dot(avant) > -1e-3 {
+            return None;
+        }
+        let q = r.plane_intersection_point(-avant * demi, InfinitePlane3d::new(avant))?;
+        let dedans = q.x.abs() < demi.x + 1e-3
+            && q.z.abs() < demi.z + 1e-3
+            && (0.0..p.hauteur).contains(&q.y);
+        dedans.then_some((q, mur.angle()))
+    })
 }
 
 /// Raccourcis selon la lettre tapée, et non la position de la touche :
@@ -103,7 +170,7 @@ pub fn raccourcis(
     boutons: Res<ButtonInput<MouseButton>>,
     egui: Res<EguiWantsInput>,
 ) {
-    if egui.wants_any_keyboard_input() || boutons.get_pressed().len() > 0 {
+    if etat.dialogue() || egui.wants_any_keyboard_input() || boutons.get_pressed().len() > 0 {
         return;
     }
     let lettre = |l: &str| {
@@ -186,6 +253,14 @@ pub fn images_choisies(mut etat: ResMut<Etat>) {
             Destination::Surface(cible) => {
                 cible.surface_mut(&mut etat.projet).image = Some(nom);
             }
+            Destination::Decor(id) => {
+                if let Some(d) = etat.projet.decor(id).cloned() {
+                    let _ = etat.projet.ajuster_decor(Decor {
+                        image: Some(nom),
+                        ..d
+                    });
+                }
+            }
             Destination::Couverture(id) => {
                 if let Some(l) = etat.projet.livre_mut(id) {
                     l.couverture = Some(nom);
@@ -202,23 +277,24 @@ pub fn contours(etat: Res<Etat>, mut traits: Gizmos) {
     if etat.onglet == Onglet::Livres {
         return;
     }
-    let (b, valide) = match (&etat.glissement, etat.selection) {
-        (Some(g), _) if g.commence => (&g.candidat, g.valide),
-        (_, Some(id)) => match etat.projet.bibliotheque(id) {
-            Some(b) => (b, true),
+    let (element, valide) = match (&etat.glissement, etat.selection) {
+        (Some(g), _) if g.commence => (g.candidat.clone(), g.valide),
+        (_, Some(id)) => match elements(&etat.projet).find(|e| e.id() == id) {
+            Some(e) => (e, true),
             None => return,
         },
         _ => return,
     };
+    let (bas, b) = element.volume();
     let couleur = if valide {
         Color::srgb(0.95, 0.72, 0.25)
     } else {
         Color::srgb(1.0, 0.15, 0.1)
     };
     traits.cube(
-        Transform::from_xyz(b.x, b.hauteur / 2.0, b.z)
+        Transform::from_xyz(b.x, (bas + b.hauteur) / 2.0, b.z)
             .with_rotation(Quat::from_rotation_y(b.angle.to_radians()))
-            .with_scale(Vec3::new(b.largeur, b.hauteur, b.profondeur) + 0.015),
+            .with_scale(Vec3::new(b.largeur, b.hauteur - bas, b.profondeur) + 0.015),
         couleur,
     );
 }
@@ -237,10 +313,10 @@ mod tests {
         };
         let r = |x, z| Ray3d::new(Vec3::new(x, 1.0, z), Dir3::NEG_Z);
         // Tourné à 90°, le meuble s'étend de 1,2 m en z et de 0,35 m en x.
-        assert!((toucher(&b, &r(1.0, 5.0)).unwrap() - 4.4).abs() < 1e-4);
-        assert!(toucher(&b, &r(1.5, 5.0)).is_none());
+        assert!((toucher(&(0.0, b.clone()), &r(1.0, 5.0)).unwrap() - 4.4).abs() < 1e-4);
+        assert!(toucher(&(0.0, b.clone()), &r(1.5, 5.0)).is_none());
         assert!(
-            toucher(&b, &r(1.0, -5.0)).is_none(),
+            toucher(&(0.0, b.clone()), &r(1.0, -5.0)).is_none(),
             "le meuble est derrière"
         );
     }
