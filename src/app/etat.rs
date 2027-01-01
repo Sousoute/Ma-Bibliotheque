@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -10,11 +10,14 @@ use bibliotheque_3d::{
     isbn,
     livres::{Critere, Livre},
     modele::{Bibliotheque, Couleur, Projet, Surface},
+    notices::Notice,
+    sauvegarde::Restauration,
     stockage::Stockage,
 };
 
 use super::{
     recherches::{Reception, Recherches},
+    taches::{Import, Taches},
     webcam::Webcam,
 };
 
@@ -31,6 +34,7 @@ pub enum Onglet {
     Piece,
     Meubles,
     Livres,
+    Donnees,
 }
 
 /// Une des six surfaces de la pièce.
@@ -129,6 +133,13 @@ pub struct Etat {
     pub doublon: Option<String>,
     pub recherches: Recherches,
     pub webcam: Option<Webcam>,
+    pub taches: Taches,
+    /// Fichiers importés, en attente d'un livre.
+    pub imports: VecDeque<Import>,
+    /// Sauvegarde vérifiée, en attente de confirmation.
+    pub restauration: Option<Restauration>,
+    /// Un état d'avant restauration est conservé.
+    pub precedent: bool,
     pub envoi_image: mpsc::Sender<ImageChoisie>,
     pub images: Mutex<mpsc::Receiver<ImageChoisie>>,
 }
@@ -137,6 +148,7 @@ impl Etat {
     pub fn new(stockage: Stockage, projet: Projet) -> Self {
         let (envoi_image, images) = mpsc::channel();
         Self {
+            precedent: stockage.precedent().is_some(),
             recherches: Recherches::new(stockage.dossier_couvertures()),
             reference: projet.clone(),
             enregistre: projet.clone(),
@@ -155,6 +167,9 @@ impl Etat {
             saisie: false,
             doublon: None,
             webcam: None,
+            taches: default(),
+            imports: default(),
+            restauration: None,
             envoi_image,
             images: Mutex::new(images),
         }
@@ -162,6 +177,14 @@ impl Etat {
 
     pub fn dire(&mut self, message: impl Into<String>) {
         self.annoncer(message.into(), true);
+    }
+
+    /// Pour un message long, ou affiché pendant une autre action.
+    pub fn dire_longtemps(&mut self, message: impl Into<String>) {
+        self.dire(message);
+        if let Some(m) = &mut self.message {
+            m.fin += Duration::from_secs(10);
+        }
     }
 
     pub fn informer(&mut self, message: impl Into<String>) {
@@ -276,6 +299,68 @@ impl Etat {
         }
     }
 
+    /// Une fenêtre attend une réponse : la pièce ne réagit plus.
+    pub fn dialogue(&self) -> bool {
+        self.restauration.is_some() || !self.imports.is_empty()
+    }
+
+    /// Rattache un fichier au livre choisi, ou à un nouveau livre. Les
+    /// informations du fichier ne remplissent que les champs vides.
+    pub fn rattacher(&mut self, import: Import) {
+        let id = match import.livre.filter(|id| self.projet.livre(*id).is_some()) {
+            Some(id) => id,
+            None => {
+                let isbn = import.infos.isbn.clone();
+                if let Some(isbn) = &isbn {
+                    self.recherches.demander(isbn);
+                }
+                self.projet.ajouter_livre(Livre::new(isbn))
+            }
+        };
+        let Some(l) = self.projet.livre_mut(id) else {
+            return;
+        };
+        let i = import.infos;
+        Notice {
+            titre: i.titre,
+            auteur: i.auteur,
+            editeur: i.editeur,
+            annee: i.annee,
+            pages: i.pages,
+            ..Default::default()
+        }
+        .remplir(l);
+        if let (None, Some((nom, couleur))) = (&l.couverture, import.couverture) {
+            l.couverture = Some(nom);
+            l.couleur = couleur.unwrap_or(l.couleur);
+        }
+        if !l.fichiers.contains(&import.fichier) {
+            l.fichiers.push(import.fichier);
+        }
+        let titre = l.titre_affiche();
+        self.livre = Some(id);
+        self.informer(format!("{} rattaché à « {titre} ».", import.format.nom()));
+    }
+
+    /// Remplace tout le projet ; l'état courant est gardé à part.
+    pub fn remplacer_projet(&mut self, projet: Projet) {
+        self.valider();
+        let garde = self
+            .stockage
+            .get_mut()
+            .is_ok_and(|s| s.garder_precedent(&self.projet).is_ok());
+        if !garde {
+            self.dire("L'état actuel n'a pas pu être mis de côté : rien n'a été remplacé.");
+            return;
+        }
+        self.precedent = true;
+        self.projet = projet;
+        (self.selection, self.livre, self.en_main, self.glissement) = (None, None, None, None);
+        self.doublon = None;
+        self.valider();
+        self.informer("Bibliothèque restaurée.");
+    }
+
     /// Intègre une fiche reçue, y compris dans les états annulables : annuler
     /// une autre action ne doit pas la faire disparaître.
     pub fn recevoir(&mut self, r: &Reception) {
@@ -340,7 +425,6 @@ impl Etat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bibliotheque_3d::notices::Notice;
 
     #[test]
     fn annuler_ne_perd_pas_une_fiche_recue_entre_temps() {
@@ -383,5 +467,23 @@ mod tests {
         assert_eq!(e.projet.livres.len(), 2);
         assert_eq!(e.projet.livres[1].titre, "L'Étranger");
         assert_ne!(e.projet.livres[0].id, e.projet.livres[1].id);
+    }
+
+    #[test]
+    fn restaurer_s_annule_et_survit_a_la_fermeture() {
+        let d = tempfile::tempdir().unwrap();
+        let mut e = Etat::new(Stockage::ouvrir(d.path()).unwrap(), Projet::default());
+        e.projet.ajouter_livre(Livre::new(None));
+        let avant = e.projet.clone();
+        e.remplacer_projet(Projet::default());
+        assert!(e.projet.livres.is_empty());
+        e.annuler();
+        assert_eq!(e.projet, avant);
+        e.retablir();
+        drop(e);
+        let s = Stockage::ouvrir(d.path()).unwrap();
+        assert_eq!(s.precedent(), Some(avant));
+        let p = s.charger().unwrap().unwrap();
+        assert!(p.livres.is_empty() && Etat::new(s, p).precedent);
     }
 }

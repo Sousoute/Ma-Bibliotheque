@@ -117,7 +117,7 @@ pub fn souris(
     boutons: Res<ButtonInput<MouseButton>>,
     egui: Res<EguiWantsInput>,
 ) {
-    if etat.onglet != Onglet::Livres {
+    if etat.onglet != Onglet::Livres || etat.dialogue() {
         return;
     }
     let etat = &mut *etat;

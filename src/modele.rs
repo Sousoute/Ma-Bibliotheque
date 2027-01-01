@@ -347,6 +347,56 @@ impl Projet {
     }
 
     /// Vérifie un emplacement, en ignorant le meuble de même identifiant.
+    /// Refuse un projet qui mettrait l'application en défaut, par exemple
+    /// une sauvegarde modifiée à la main.
+    pub fn verifier(&self) -> Result<(), &'static str> {
+        let entre = |v: f32, (min, max): (f32, f32)| (min - 0.01..=max + 0.01).contains(&v);
+        let p = &self.piece;
+        let cotes = (COTE_MIN, COTE_MAX);
+        if !entre(p.largeur, cotes)
+            || !entre(p.profondeur, cotes)
+            || !entre(p.hauteur, (HAUTEUR_MIN, HAUTEUR_MAX))
+            || [&p.sol, &p.plafond]
+                .into_iter()
+                .chain(&p.murs)
+                .any(|s| !entre(s.echelle, (0.1, 10.0)))
+        {
+            return Err("pièce hors limites");
+        }
+        let mut ids = std::collections::HashSet::new();
+        for b in &self.bibliotheques {
+            let bon = entre(b.largeur, Bibliotheque::LARGEUR)
+                && entre(b.hauteur, Bibliotheque::HAUTEUR)
+                && entre(b.profondeur, Bibliotheque::PROFONDEUR)
+                && entre(b.x, (-COTE_MAX, COTE_MAX))
+                && entre(b.z, (-COTE_MAX, COTE_MAX))
+                && b.angle.is_finite()
+                && (1..=b.etageres_max().max(1)).contains(&b.etageres);
+            if !bon || !ids.insert(b.id) || b.id >= self.prochain_id {
+                return Err("bibliothèque hors limites");
+            }
+        }
+        let mut ids = std::collections::HashSet::new();
+        if !self.livres.iter().all(|l| ids.insert(l.id)) {
+            return Err("livre en double");
+        }
+        let mut places = std::collections::HashSet::new();
+        let mut rayons = std::collections::HashSet::new();
+        for r in &self.rayons {
+            if !rayons.insert((r.meuble, r.etagere)) {
+                return Err("étagère en double");
+            }
+            if !r
+                .livres
+                .iter()
+                .all(|id| ids.contains(id) && places.insert(*id))
+            {
+                return Err("rangement incohérent");
+            }
+        }
+        Ok(())
+    }
+
     pub fn placement_valide(&self, b: &Bibliotheque) -> Result<(), Refus> {
         let (ex, ez) = b.demi_emprise();
         if b.x.abs() + ex > self.piece.largeur / 2.0 + TOLERANCE

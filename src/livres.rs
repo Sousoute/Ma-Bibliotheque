@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::modele::Couleur;
+use crate::{fichiers::Fichier, modele::Couleur};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Statut {
@@ -45,6 +45,8 @@ pub struct Livre {
     /// Nom d'un fichier du dossier `couvertures`.
     pub couverture: Option<String>,
     pub couleur: Couleur,
+    /// PDF et EPUB rattachés.
+    pub fichiers: Vec<Fichier>,
 }
 
 /// Couleurs de reliure, en attendant une couverture.

@@ -18,6 +18,7 @@ use bibliotheque_3d::{
 use super::{
     camera::Vue,
     etat::{Cible, Destination, Etat, Mode, Onglet},
+    panneau_donnees,
     panneau_livres::{self, PanneauLivres},
     visite::{RAYON, Visite},
 };
@@ -31,6 +32,7 @@ pub struct Interface {
     vue_selection: Option<u32>,
     prete: bool,
     livres: PanneauLivres,
+    recherche_import: String,
 }
 
 pub fn installer(mut commandes: Commands) {
@@ -39,6 +41,7 @@ pub fn installer(mut commandes: Commands) {
         vue_selection: None,
         prete: false,
         livres: default(),
+        recherche_import: String::new(),
     });
 }
 
@@ -182,9 +185,11 @@ pub fn afficher(
         .show(&mut racine, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
                 ui.selectable_value(&mut etat.onglet, Onglet::Piece, "Pièce");
                 ui.selectable_value(&mut etat.onglet, Onglet::Meubles, "Bibliothèques");
                 ui.selectable_value(&mut etat.onglet, Onglet::Livres, "Livres");
+                ui.selectable_value(&mut etat.onglet, Onglet::Donnees, "Données");
             });
             ui.separator();
             if etat.onglet == Onglet::Livres {
@@ -196,6 +201,7 @@ pub fn afficher(
                 .auto_shrink(false)
                 .show(ui, |ui| match etat.onglet {
                     Onglet::Piece => piece(ui, etat, &mut interface.cible),
+                    Onglet::Donnees => panneau_donnees::donnees(ui, etat, &mut vue),
                     _ => meubles(ui, etat),
                 });
         });
@@ -227,6 +233,8 @@ pub fn afficher(
         egui::pos2(droite, ecran.bottom()),
     );
     vue.zone = Rect::new(libre.min.x, libre.min.y, libre.max.x, libre.max.y);
+
+    panneau_donnees::dialogues(&ctx, etat, &mut vue, &mut interface.recherche_import);
 
     if let Some(erreur) = &etat.erreur_enregistrement {
         bandeau(

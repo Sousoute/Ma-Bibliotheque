@@ -107,6 +107,7 @@ pub fn piloter(
     let dedans = fenetre
         .cursor_position()
         .is_some_and(|c| vue.zone.contains(c))
+        && !etat.dialogue()
         && !egui.is_popup_open();
     let actifs = [MouseButton::Right, MouseButton::Middle];
     if boutons.any_just_pressed(actifs) {

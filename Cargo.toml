@@ -1,6 +1,6 @@
 [package]
 name = "bibliotheque-3d"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Construire, remplir et montrer sa bibliothèque en 3D"
 
@@ -20,12 +20,12 @@ ab_glyph = "0.2"
 epaint_default_fonts = "0.36"
 ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
 roxmltree = "0.21"
+tempfile = "3"
+lopdf = { version = "0.48", default-features = false }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 rxing = { version = "0.9", default-features = false, features = ["oned", "decoders", "encoding_rs"] }
 v4l = "0.14"
 ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
-
-[dev-dependencies]
-tempfile = "3"
 
 [profile.dev]
 debug = 0

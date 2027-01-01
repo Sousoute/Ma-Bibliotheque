@@ -4,14 +4,16 @@ mod editeur;
 mod etat;
 mod habillage;
 mod livres;
+mod panneau_donnees;
 mod panneau_livres;
 mod panneaux;
 mod recherches;
 mod scene;
+mod taches;
 mod visite;
 mod webcam;
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use bevy::{
     prelude::*,
@@ -32,7 +34,13 @@ pub fn rythme_editeur() -> WinitSettings {
     }
 }
 
-pub fn lancer(stockage: Stockage, projet: Projet) {
+pub fn lancer(stockage: Stockage, projet: Projet, a_importer: Vec<PathBuf>) {
+    let vue = camera::Vue::cadrer(&projet.piece);
+    let mut etat = Etat::new(stockage, projet);
+    if !a_importer.is_empty() {
+        etat.onglet = etat::Onglet::Livres;
+        taches::importer(&mut etat, a_importer, None);
+    }
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -55,8 +63,8 @@ pub fn lancer(stockage: Stockage, projet: Projet) {
             ..default()
         })
         .insert_resource(rythme_editeur())
-        .insert_resource(camera::Vue::cadrer(&projet.piece))
-        .insert_resource(Etat::new(stockage, projet))
+        .insert_resource(vue)
+        .insert_resource(etat)
         .init_resource::<habillage::Textures>()
         .init_resource::<visite::Visite>()
         .init_state::<Mode>()
@@ -68,7 +76,7 @@ pub fn lancer(stockage: Stockage, projet: Projet) {
         .add_systems(
             Update,
             (
-                (editeur::images_choisies, livres::recevoir).chain(),
+                (editeur::images_choisies, livres::recevoir, taches::recevoir).chain(),
                 (
                     editeur::raccourcis,
                     editeur::souris,

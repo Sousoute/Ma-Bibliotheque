@@ -33,7 +33,7 @@ pub fn souris(
     egui: Res<EguiWantsInput>,
 ) {
     let etat = &mut *etat;
-    if etat.onglet == Onglet::Livres {
+    if etat.onglet == Onglet::Livres || etat.dialogue() {
         return;
     }
     let visee = rayon(&fenetre, camera.0, camera.1);
@@ -103,7 +103,7 @@ pub fn raccourcis(
     boutons: Res<ButtonInput<MouseButton>>,
     egui: Res<EguiWantsInput>,
 ) {
-    if egui.wants_any_keyboard_input() || boutons.get_pressed().len() > 0 {
+    if etat.dialogue() || egui.wants_any_keyboard_input() || boutons.get_pressed().len() > 0 {
         return;
     }
     let lettre = |l: &str| {
