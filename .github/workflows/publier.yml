@@ -1,0 +1,59 @@
+# Tests à chaque envoi sur main ; publication automatique quand la version de Cargo.toml
+# n'est pas encore publiée, avec les notes de docs/versions/<version>.md.
+name: Tests et publication
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: publication
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  publier:
+    # Lancé à la main, il pourrait partir d'une autre branche.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vérifier la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "V=$v" >> "$GITHUB_ENV"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$v" --silent 2>err; then
+            echo "La version $v est déjà publiée : tests seulement."; exit 0
+          fi
+          grep -q 'HTTP 404' err || { cat err; exit 1; }
+          test -s "docs/versions/$v.md" || { echo "::error::Il manque docs/versions/$v.md"; exit 1; }
+          echo "NOUVELLE=oui" >> "$GITHUB_ENV"
+      - name: Outils
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 librsvg2-bin \
+            desktop-file-utils xvfb xdotool mesa-vulkan-drivers
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install cargo-zigbuild==0.25.1 ziglang==0.17.1
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Tests
+        run: cargo test --locked
+      - name: AppImage
+        if: env.NOUVELLE == 'oui'
+        run: empaquetage/construire-appimage.sh
+      - name: Vérifier que l'AppImage démarre
+        if: env.NOUVELLE == 'oui'
+        run: xvfb-run -a empaquetage/verifier-demarrage.sh "dist/Ma_Bibliotheque-$V-x86_64.AppImage"
+      - name: Publier
+        if: env.NOUVELLE == 'oui'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum "Ma_Bibliotheque-$V-x86_64.AppImage" > SHA256SUMS)
+          gh release create "v$V" --target "$GITHUB_SHA" --title "Ma Bibliothèque $V" \
+            --notes-file "docs/versions/$V.md" \
+            "dist/Ma_Bibliotheque-$V-x86_64.AppImage" dist/SHA256SUMS

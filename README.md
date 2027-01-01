@@ -13,9 +13,11 @@ Construire sa bibliothèque en 3D, y ranger ses livres et la faire visiter. Appl
 
 ## Lancer
 
+Téléchargez l'AppImage de la [dernière version](https://github.com/Sousoute/Ma-Bibliotheque/releases/latest), puis :
+
 ```sh
-chmod +x Ma_Bibliotheque-x86_64.AppImage
-./Ma_Bibliotheque-x86_64.AppImage
+chmod +x Ma_Bibliotheque-*-x86_64.AppImage
+./Ma_Bibliotheque-*-x86_64.AppImage
 ```
 
 Il faut Ubuntu 22.04, Debian 12 ou plus récent, et une carte graphique compatible Vulkan. Si le système signale l'absence de FUSE, ajoutez `--appimage-extract-and-run`.
@@ -40,5 +42,7 @@ cargo run --release
 cargo test
 empaquetage/construire-appimage.sh
 ```
+
+Pour publier une version : changer `version` dans `Cargo.toml`, écrire les nouveautés dans `docs/versions/<version>.md`, puis envoyer sur `main`. GitHub teste, construit l'AppImage et publie la Release.
 
 Conception et plans : `docs/superpowers/`.
